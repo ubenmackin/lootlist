@@ -270,9 +270,52 @@ extension AppLifecycleCoordinator {
         zoneID: CKRecordZone.ID,
         backgroundCache: BackgroundCacheActor
     ) async -> Bool {
+        // WHY effective-week denominator: child hub filters by viewer-plus-family effective week,
+        // so reconciliation uses the same PayoutDayResolver week for server-authoritative current-week quests.
+        let effectivePayoutDay: PayoutDay = {
+            if let cache = appState.cacheService,
+               let familyName = appState.family?.id.recordName
+            {
+                let profileName = appState.currentProfile?.id.recordName
+                let viewerRow: ProfileCache? = profileName.flatMap { cache.fetchProfile(recordName: $0, family: familyName) }
+                let familyRow: FamilyCache? = cache.fetchFamily(recordName: familyName)
+                if viewerRow != nil || familyRow != nil {
+                    return PayoutDayResolver.resolved(for: viewerRow, family: familyRow)
+                }
+            }
+            return appState.resolvedPayoutDay
+        }()
+        let weekRange = WeekMath.range(for: Date(), payoutDay: effectivePayoutDay).range
+        let currentWeekServerQuestCount = snapshot.inboundRecords.filter { record in
+            guard record.recordType == Quest.recordType,
+                  let weekOf = record["weekOf"] as? Date
+            else { return false }
+            return WeekMath.isQuestInCurrentWeek(weekOf, range: weekRange)
+        }.count
+        logger
+            .info(
+                "Participant snapshot denominator \(snapshot.inboundRecords.count) records (\(currentWeekServerQuestCount) current-week quests) payoutDay=\(effectivePayoutDay.rawValue)"
+            )
+
+        // WHY stay-stale over empty: a failed quest partition must not prune local quests.
+        var validForReconcile = snapshot.validRecordNamesByType
+        let questFetchFailed = !succeededTypes.contains(.quest)
+        if questFetchFailed {
+            logger.warning(
+                "Participant quest partition fetch failed — preserving local quests stay-stale",
+                family: family.id.recordName,
+                zone: zoneID.zoneName
+            )
+            if let cache = appState.cacheService {
+                let localNames = Set(cache.fetchQuests(family: family.id.recordName).map(\.recordName))
+                if !localNames.isEmpty {
+                    validForReconcile[.quest] = localNames
+                }
+            }
+        }
         guard let outcome = await backgroundCache.reconcileParticipantSet(
             records: snapshot.inboundRecords,
-            validRecordNamesByType: snapshot.validRecordNamesByType,
+            validRecordNamesByType: validForReconcile,
             familyRecordName: family.id.recordName,
             databaseScope: .shared,
             zoneID: zoneID
@@ -295,12 +338,20 @@ extension AppLifecycleCoordinator {
             )
         }
         // WHY: failed types stay stale so the next pass re-fetches only them while clean types render fresh.
-        let clean = cleanTypes(
+        // WHY committed-only quest freshness: quest stamps only when server rows committed, never on empty alone.
+        // WHY current-week denominator: server-authoritative current-week quests gate quest freshness.
+        var clean = cleanTypes(
             succeededTypes: succeededTypes,
-            failedTypes: outcome.failedTypes,
+            failedTypes: outcome.failedTypes.union(questFetchFailed ? [.quest] : []),
             committedTypes: outcome.committedTypes,
             snapshot: snapshot
         )
+        if !outcome.committedTypes.contains(.quest) {
+            clean.remove(.quest)
+        }
+        if currentWeekServerQuestCount == 0 {
+            clean.remove(.quest)
+        }
         stampParticipantCleanTypes(clean, appState: appState, familyRecordName: family.id.recordName)
         return true
     }
@@ -482,15 +533,5 @@ extension AppLifecycleCoordinator {
             confirmedDeletedSaveRecordIDs: scan.confirmedDeletedRecordIDs,
             supersededDeleteRecordIDs: scan.supersededDeleteRecordIDs
         )
-    }
-}
-
-private extension Logger {
-    func warning(_ message: String, family: String, zone: String) {
-        log(level: .default, "\(message, privacy: .public) family=\(family, privacy: .private) zone=\(zone, privacy: .private)")
-    }
-
-    func error(_ message: String, family: String, zone: String) {
-        log(level: .error, "\(message, privacy: .public) family=\(family, privacy: .private) zone=\(zone, privacy: .private)")
     }
 }

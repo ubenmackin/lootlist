@@ -165,6 +165,52 @@ final class AutoPayoutCoordinator {
         return RolloverOutcome(settled: processedCount, swept: sweptCount, carried: carriedCount, skipReason: nil)
     }
 
+    /// Owner-gated healing entry point for a missed background week. Reuses the
+    /// same tuple plus assign path as the automatic rollover without requiring
+    /// payout settlement, so a fresh install or wiped week still mints.
+    func forceCarryForwardCurrentWeek(
+        family: Family,
+        heroes: [Profile],
+        now: Date = Date()
+    ) async -> RolloverOutcome {
+        guard let currentProfile = appState.currentProfile,
+              currentProfile.role.isParent,
+              appState.family != nil
+        else {
+            logger.debug("Active profile is not a parent or family missing. Skipping forced carry-forward.")
+            return RolloverOutcome(settled: 0, swept: 0, carried: 0, skipReason: .notParentOrNoFamily)
+        }
+
+        guard isProcessing.withLock({ flag in
+            guard !flag else { return false }
+            flag = true
+            return true
+        }) else {
+            logger.debug("Forced carry-forward already in progress. Skipping.")
+            return RolloverOutcome(settled: 0, swept: 0, carried: 0, skipReason: .alreadyProcessing)
+        }
+        defer { isProcessing.withLock { $0 = false } }
+
+        let result = await carryForwardRecurringQuests(
+            family: family,
+            heroes: heroes,
+            currentProfile: currentProfile,
+            now: now
+        )
+
+        if result.count > 0 {
+            let carriedNoun = result.count == 1 ? "" : "s"
+            toastManager?.show(
+                message: "New week ready: 0 payouts settled, "
+                    + "0 old quests retired, "
+                    + "\(result.count) quest\(carriedNoun) carried forward.",
+                type: .info
+            )
+        }
+
+        return RolloverOutcome(settled: 0, swept: 0, carried: result.count, skipReason: nil)
+    }
+
     /// Carries forward recurring template-backed quests from the previous week into the current week.
     private func carryForwardRecurringQuests(
         family: Family,
@@ -209,17 +255,33 @@ final class AutoPayoutCoordinator {
                 family: familyName,
                 weekInRange: WeekMath.weekRange(starting: previousWeekStart)
             )
-            guard !previousQuests.isEmpty else { continue }
 
             let weekHeroNames = Set(weekHeroes.map(\.id.recordName))
-            let pendingTuples = pendingCarryForwardTuples(
-                from: previousQuests,
-                activeTemplateNames: activeTemplateNames,
-                heroNames: weekHeroNames
-            )
+            let pendingTuples: [TemplateAssigneePair]
+            if previousQuests.isEmpty {
+                // WHY fresh install: no prior-week rows, so mint from roster instead of returning zero.
+                let historyPairs = Set(
+                    cache.fetchQuests(family: familyName)
+                        .filter { activeTemplateNames.contains($0.templateRecordName) && weekHeroNames.contains($0.assigneeRecordName) }
+                        .map { TemplateAssigneePair(template: $0.templateRecordName, assignee: $0.assigneeRecordName) }
+                )
+                if historyPairs.isEmpty {
+                    pendingTuples = activeTemplateNames.flatMap { template in
+                        weekHeroNames.map { hero in TemplateAssigneePair(template: template, assignee: hero) }
+                    }
+                } else {
+                    pendingTuples = Array(historyPairs)
+                }
+            } else {
+                pendingTuples = pendingCarryForwardTuples(
+                    from: previousQuests,
+                    activeTemplateNames: activeTemplateNames,
+                    heroNames: weekHeroNames
+                )
+            }
             guard !pendingTuples.isEmpty else { continue }
 
-            // Skip tuples with existing current-week quests (including inactive tombstones) to prevent duplicate assignments.
+            // WHY fail-closed: an inactive tombstone from unassignQuest stays for display yet still blocks recreation in the same week.
             let existingPairs = Set(
                 cache.fetchQuests(family: familyName, weekInRange: WeekMath.weekRange(starting: currentWeekStart))
                     .map { TemplateAssigneePair(template: $0.templateRecordName, assignee: $0.assigneeRecordName) }

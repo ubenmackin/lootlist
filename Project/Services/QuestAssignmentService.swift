@@ -439,8 +439,9 @@ final class QuestAssignmentService {
             }
         }
 
-        // Preserves raw weekOf timestamps matching the profile's normalized cycle.
+        // WHY logging-only: elapsed windows retire even when unpaid; Treasury still refuses paid-zero settlement.
         let paidWeeks = Set(allowancePeriods.filter { $0.status == .paid }.map(\.weekOf))
+        logger.debug("Sweep week-elapsed check with \(paidWeeks.count, privacy: .public) paid weeks (logging-only)")
 
         let scope: CKDatabase.Scope = allowanceScope
         let allQuests: [Quest] = try await CacheFirst.cacheFirst(
@@ -476,7 +477,7 @@ final class QuestAssignmentService {
             let effectivePayoutDay = PayoutDayResolver.resolved(for: profileCache, family: family)
             let questWeek = WeekMath.startOfWeek(for: quest.weekOf, payoutDay: effectivePayoutDay)
             let currentWeekForAssignee = WeekMath.startOfWeek(for: currentWeekOf, payoutDay: effectivePayoutDay)
-            if questWeek < currentWeekForAssignee, paidWeeks.contains(questWeek) {
+            if questWeek < currentWeekForAssignee, currentWeekOf >= WeekMath.weekRange(starting: questWeek).upperBound {
                 quest.active = false
                 await cacheService.upsertQuest(quest)
                 ActiveFamilyScopeGuard.enqueueWithCorrectedOwner(
@@ -525,11 +526,5 @@ final class QuestAssignmentService {
         }
         return cacheService.fetchQuestTemplates(family: quest.family.recordID.recordName)
             .contains { $0.recordName == quest.template.recordID.recordName && $0.isActive }
-    }
-}
-
-private extension Logger {
-    func warning(_ message: String, family: String, zone: String) {
-        log(level: .default, "\(message, privacy: .public) family=\(family, privacy: .private) zone=\(zone, privacy: .private)")
     }
 }

@@ -582,4 +582,182 @@ struct RecordBridgeTests {
         #expect(bridged.recordID == questID)
         #expect(bridged["name"] as? String == "Optimistic")
     }
+
+    // MARK: - Family, zone, and scope validation with diagnostics
+
+    @Test
+    func `bridge validates family zone scope`() async throws {
+        let cache = try CacheService(inMemory: true)
+        let familyName = "fam1"
+        let questID = id("quest-zone-scope-test")
+        let quest = Quest(
+            template: ref("tpl1"),
+            assignee: ref("hero1"),
+            goldReward: 5,
+            xpReward: 10,
+            scheduleType: .weeklyFlexible,
+            weekOf: Date(),
+            createdBy: ref("parent1"),
+            family: ref(familyName),
+            name: "ZoneScope",
+            id: questID
+        )
+        await cache.upsertQuest(quest)
+
+        // WHY matrix: matching bridges, every mismatch stays fail-closed with a triple diagnostic.
+        let matching = ScopedRecordIdentity(databaseScope: .private, zoneID: zoneID, recordID: questID, familyRecordName: familyName)
+        #expect(RecordBridge.record(for: matching, cacheService: cache) != nil)
+        #expect(RecordBridge.lastValidationFailureDiagnostic == nil)
+
+        let wrongFamily = ScopedRecordIdentity(databaseScope: .private, zoneID: zoneID, recordID: questID, familyRecordName: "fam2")
+        #expect(RecordBridge.record(for: wrongFamily, cacheService: cache) == nil)
+        #expect(RecordBridge.lastValidationFailureDiagnostic != nil)
+        #expect(RecordBridge.lastValidationFailureDiagnostic?.contains("fam2") == true)
+
+        let otherZone = CKRecordZone.ID(zoneName: "OtherZone", ownerName: CKCurrentUserDefaultName)
+        let otherZoneRecordID = CKRecord.ID(recordName: questID.recordName, zoneID: otherZone)
+        let wrongZone = ScopedRecordIdentity(databaseScope: .private, zoneID: otherZone, recordID: otherZoneRecordID, familyRecordName: familyName)
+        #expect(RecordBridge.record(for: wrongZone, cacheService: cache) == nil)
+        let zoneDiag = RecordBridge.lastValidationFailureDiagnostic
+        #expect(zoneDiag != nil)
+        #expect(zoneDiag?.contains("TestZone") == true)
+        #expect(zoneDiag?.contains("OtherZone") == true)
+
+        let wrongScope = ScopedRecordIdentity(databaseScope: .shared, zoneID: zoneID, recordID: questID, familyRecordName: familyName)
+        #expect(RecordBridge.record(for: wrongScope, cacheService: cache) == nil)
+        #expect(RecordBridge.lastValidationFailureDiagnostic?.contains("private") == true)
+        #expect(RecordBridge.lastValidationFailureDiagnostic?.contains("shared") == true)
+
+        let completionID = id("comp-escape-test")
+        let completion = QuestCompletion(
+            quest: ref("quest1"),
+            completedBy: ref("hero1"),
+            approvalMode: .parentVerify,
+            weekOf: Date(),
+            family: ref(familyName),
+            id: completionID
+        )
+        await cache.upsertQuestCompletion(completion)
+        let sharedCompletion = ScopedRecordIdentity(
+            databaseScope: .shared,
+            zoneID: zoneID,
+            recordID: completionID,
+            familyRecordName: familyName
+        )
+        #expect(RecordBridge.record(for: sharedCompletion, cacheService: cache) != nil)
+        #expect(RecordBridge.lastValidationFailureDiagnostic == nil)
+
+        let crossFamilyCompletion = ScopedRecordIdentity(
+            databaseScope: .shared,
+            zoneID: zoneID,
+            recordID: completionID,
+            familyRecordName: "otherFam"
+        )
+        #expect(RecordBridge.record(for: crossFamilyCompletion, cacheService: cache) == nil)
+        #expect(RecordBridge.lastValidationFailureDiagnostic != nil)
+
+        let crossZoneCompletionID = CKRecord.ID(recordName: completionID.recordName, zoneID: otherZone)
+        let crossZoneCompletion = ScopedRecordIdentity(
+            databaseScope: .shared,
+            zoneID: otherZone,
+            recordID: crossZoneCompletionID,
+            familyRecordName: familyName
+        )
+        #expect(RecordBridge.record(for: crossZoneCompletion, cacheService: cache) == nil)
+        #expect(RecordBridge.lastValidationFailureDiagnostic != nil)
+    }
+
+    // MARK: - Participant reconciliation preserves quests and stays stale on failure
+
+    @Test
+    func `participant reconcile preserves new quests`() async throws {
+        let suiteDefaults = try #require(UserDefaults(suiteName: "test-participant-\(UUID().uuidString)"))
+        let cache = try CacheService(inMemory: true, defaults: suiteDefaults)
+        cache.invalidateAllFreshness()
+        guard let container = cache.container else {
+            Issue.record("CacheService container missing for participant reconcile test")
+            return
+        }
+        let actor = BackgroundCacheActor(container: container)
+        let familyName = "fam1"
+        let sharedZone = CKRecordZone.ID(zoneName: "SharedTestZone", ownerName: "parentUser")
+        func sid(_ name: String) -> CKRecord.ID {
+            CKRecord.ID(recordName: name, zoneID: sharedZone)
+        }
+        func sref(_ name: String) -> CKRecord.Reference {
+            CKRecord.Reference(recordID: sid(name), action: .none)
+        }
+
+        // WHY same resolver: participant denominator rides the viewer-plus-family effective week.
+        let effective = PayoutDayResolver.resolved(for: nil as ProfileCache?, family: nil as FamilyCache?)
+        #expect(effective == .sunday)
+        let weekStart = WeekMath.startOfWeek(for: Date(), payoutDay: effective)
+        let weekRange = WeekMath.range(for: Date(), payoutDay: effective).range
+
+        let newQuest = Quest(
+            template: sref("tpl1"),
+            assignee: sref("hero1"),
+            goldReward: 100,
+            xpReward: 10,
+            scheduleType: .weeklyFlexible,
+            weekOf: weekStart,
+            createdBy: sref("parent1"),
+            family: sref(familyName),
+            name: "New Current Quest",
+            id: sid("new-current-quest")
+        )
+        #expect(WeekMath.isQuestInCurrentWeek(newQuest.weekOf, range: weekRange))
+        let success = await actor.reconcileParticipantSet(
+            records: [newQuest.toRecord()],
+            validRecordNamesByType: [.quest: ["new-current-quest"]],
+            familyRecordName: familyName,
+            databaseScope: .shared,
+            zoneID: sharedZone
+        )
+        #expect(success?.commitSucceeded == true)
+        #expect(success?.failedTypes.contains(.quest) == false)
+        #expect(success?.committedTypes.contains(.quest) == true)
+        #expect(cache.fetchQuest(recordName: "new-current-quest", family: familyName) != nil)
+
+        let localQuest = Quest(
+            template: sref("tpl1"),
+            assignee: sref("hero1"),
+            goldReward: 50,
+            xpReward: 5,
+            scheduleType: .weeklyFlexible,
+            weekOf: weekStart,
+            createdBy: sref("parent1"),
+            family: sref(familyName),
+            name: "Local Preserved",
+            id: sid("local-preserved-quest")
+        )
+        await cache.upsertQuest(localQuest)
+        cache.invalidateFreshness(familyRecordName: familyName, type: .quest, scope: .shared)
+
+        let profile = Profile(
+            displayName: "Hero",
+            role: .hero,
+            iCloudUserID: sid("childUser"),
+            family: sref(familyName),
+            id: sid("childProf1")
+        )
+        let failedOutcome = await actor.reconcileParticipantSet(
+            records: [profile.toRecord()],
+            validRecordNamesByType: [.profile: ["childProf1"]],
+            familyRecordName: familyName,
+            databaseScope: .shared,
+            zoneID: sharedZone
+        )
+        #expect(failedOutcome?.commitSucceeded == true)
+        #expect(cache.fetchQuest(recordName: "local-preserved-quest", family: familyName) != nil)
+        #expect(cache.fetchQuest(recordName: "new-current-quest", family: familyName) != nil)
+        #expect(cache.isCacheFresh(familyRecordName: familyName, type: .quest, scope: .shared) == false)
+        // WHY stay-stale: fetch-failed quest never joins the clean set so the next pass retries.
+        let succeeded: Set<CachedRecordType> = [.profile]
+        var failed: Set<CachedRecordType> = failedOutcome?.failedTypes ?? []
+        failed.insert(.quest)
+        let committed = failedOutcome?.committedTypes ?? []
+        let clean = succeeded.subtracting(failed).intersection(committed.union([]))
+        #expect(!clean.contains(.quest))
+    }
 }

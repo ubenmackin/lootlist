@@ -153,32 +153,37 @@ struct QuestManagerView: View {
     }
 
     private var contentColumn: some View {
-        Group {
-            if let vm = viewModel {
-                QuestManagerListSectionView(
-                    viewModel: vm,
-                    sidebarSelection: sidebarSelection,
-                    searchText: searchText,
-                    selectedTemplateID: $selectedTemplateID,
-                    selectedAssignmentID: $selectedAssignmentID,
-                    inspectorNewKind: $inspectorNewKind,
-                    templateSortOrder: $templateSortOrder,
-                    assignmentSortOrder: $assignmentSortOrder,
-                    isSubmitting: isSubmitting,
-                    familyRecordName: familyRecordName ?? appState.family?.id.recordName,
-                    sweepDeferred: vm.sweepDeferred,
-                    isAssignmentsEmpty: cachedAssignments.isEmpty,
-                    isSyncing: lifecycleCoordinator?.isSyncing == true,
-                    onEditTemplate: { editingTemplateCache = $0 },
-                    onEditQuest: { editingQuestID = SheetRecordID(id: $0) },
-                    onDeactivateTemplate: { handleDeactivateTemplate($0) },
-                    onReactivateTemplate: { handleReactivateTemplate($0) },
-                    onUnassignQuest: { handleUnassignQuest($0) }
-                )
-            } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 0) {
+            Group {
+                if let vm = viewModel {
+                    QuestManagerListSectionView(
+                        viewModel: vm,
+                        sidebarSelection: sidebarSelection,
+                        searchText: searchText,
+                        selectedTemplateID: $selectedTemplateID,
+                        selectedAssignmentID: $selectedAssignmentID,
+                        inspectorNewKind: $inspectorNewKind,
+                        templateSortOrder: $templateSortOrder,
+                        assignmentSortOrder: $assignmentSortOrder,
+                        isSubmitting: isSubmitting,
+                        familyRecordName: familyRecordName ?? appState.family?.id.recordName,
+                        sweepDeferred: vm.sweepDeferred,
+                        isAssignmentsEmpty: cachedAssignments.isEmpty,
+                        isSyncing: lifecycleCoordinator?.isSyncing == true,
+                        onEditTemplate: { editingTemplateCache = $0 },
+                        onEditQuest: { editingQuestID = SheetRecordID(id: $0) },
+                        onDeactivateTemplate: { handleDeactivateTemplate($0) },
+                        onReactivateTemplate: { handleReactivateTemplate($0) },
+                        onUnassignQuest: { handleUnassignQuest($0) }
+                    )
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
+            managerSyncFootnote
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -207,6 +212,9 @@ struct QuestManagerView: View {
             #endif
         }
         ToolbarItem(placement: .secondaryAction) {
+            assignCurrentWeekButton
+        }
+        ToolbarItem(placement: .secondaryAction) {
             questLogLink
         }
     }
@@ -215,6 +223,9 @@ struct QuestManagerView: View {
     private var compactToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             questLogLink
+        }
+        ToolbarItem(placement: .secondaryAction) {
+            assignCurrentWeekButton
         }
         ToolbarItem(placement: .primaryAction) {
             Button {
@@ -311,6 +322,9 @@ extension QuestManagerView {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                managerSyncFootnote
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
             }
             .background(Color(DesignSystemConstants.Colors.background))
             .navigationTitle("Manage")
@@ -789,6 +803,80 @@ extension QuestManagerView {
             )
         } catch {
             toastManager.show(message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription, type: .error)
+        }
+    }
+
+    /// WHY struct-only: footnote renders the lifecycle snapshot so the engine handle never enters the View.
+    private var syncHealth: SyncHealthSnapshot {
+        lifecycleCoordinator?.syncHealthSnapshot ?? SyncHealthSnapshot()
+    }
+
+    /// WHY display-truth: stuck saves name the stall without promoting cache freshness.
+    private var stuckDiagnostic: String? {
+        lifecycleCoordinator?.stuckRecordDiagnostic
+    }
+
+    private var isParentViewer: Bool {
+        appState.currentProfile?.role.isParent ?? false
+    }
+
+    private var isForceRolloverBusy: Bool {
+        isSubmitting || lifecycleCoordinator?.isSyncing == true
+    }
+
+    private var assignCurrentWeekButton: some View {
+        Group {
+            if isParentViewer {
+                Button {
+                    Task { await handleForceRollover() }
+                } label: {
+                    Label("Assign current week", systemImage: "calendar.badge.plus")
+                }
+                .disabled(isForceRolloverBusy)
+                .accessibilityIdentifier("questManager.assignCurrentWeek")
+            }
+        }
+    }
+
+    /// WHY prod-safe subset: inline footnote mirrors Treasury plus Quest Log without DEBUG diagnostics.
+    private var managerSyncFootnote: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SyncFootnoteView(
+                pendingCount: syncHealth.pendingUploadCount,
+                isSyncing: syncHealth.isSyncing,
+                lastSyncedAt: syncHealth.lastSyncedAt
+            )
+            .accessibilityIdentifier("questManager.syncFootnote")
+            if let stuck = stuckDiagnostic, !stuck.isEmpty {
+                Text(stuck)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .accessibilityIdentifier("questManager.stuckDiagnostic")
+            }
+        }
+    }
+
+    @MainActor
+    private func handleForceRollover() async {
+        guard !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        guard let coordinator = lifecycleCoordinator else {
+            toastManager.show(message: "Assign current week skipped: not-parent-or-no-family", type: .info)
+            return
+        }
+        let outcome = await coordinator.requestForceRollover()
+        if let skip = outcome.skipReason {
+            toastManager.show(message: "Assign current week skipped: \(skip.rawValue)", type: .info)
+        } else {
+            let payoutNoun = outcome.settled == 1 ? "" : "s"
+            let sweptNoun = outcome.swept == 1 ? "" : "s"
+            let carriedNoun = outcome.carried == 1 ? "" : "s"
+            toastManager.show(
+                message: "New week ready: \(outcome.settled) payout\(payoutNoun) settled, \(outcome.swept) old quest\(sweptNoun) retired, \(outcome.carried) quest\(carriedNoun) carried forward.",
+                type: .success
+            )
         }
     }
 }

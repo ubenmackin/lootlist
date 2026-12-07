@@ -89,6 +89,9 @@ final class CKSyncEngineCoordinator: SyncEnqueuing {
         return count
     }
 
+    /// WHY next-pass triage: the retained-save path records which identity stalled so the footnote flap has a name.
+    private(set) var lastStuckRecordDiagnostic: String?
+
     init(
         cloudKitService: any CloudKitServiceProtocol,
         delegateHandler: CKSyncEngineDelegateHandler,
@@ -575,8 +578,8 @@ final class CKSyncEngineCoordinator: SyncEnqueuing {
         return true
     }
 
-    /// Clears retry state once the pending save resolves: the server acked the send,
-    /// or batch preparation converted the save to a delete.
+    /// Clears retry state only on server ack: the save was acked, or its converted delete was acked.
+    /// WHY ack-only: batch preparation must never reset the budget between consecutive transient failures.
     func clearRetryState(for recordID: CKRecord.ID) {
         let key = recordID.recordName
         retryTasks.withLock { tasks in
@@ -587,6 +590,11 @@ final class CKSyncEngineCoordinator: SyncEnqueuing {
         retryDeadlines.withLock { _ = $0.removeValue(forKey: key) }
     }
 
+    /// WHY read-only triage: the retained-save path names the stall for the next pass.
+    func noteStuckSaveDiagnostic(recordName: String, type: String, reason: String, family: String) {
+        lastStuckRecordDiagnostic = "recordName=\(recordName) type=\(type) family=\(family) reason=\(reason)"
+    }
+
     // MARK: - Manual Trigger APIs
 
     /// Manually triggers a remote fetch pass across active engines.
@@ -595,7 +603,7 @@ final class CKSyncEngineCoordinator: SyncEnqueuing {
             logger.info("Fetch changes skipped: sync pass already in progress")
             return
         }
-        if privateSyncEngine == nil && sharedSyncEngine == nil {
+        if privateSyncEngine == nil, sharedSyncEngine == nil {
             initializeEngines()
         }
         guard privateSyncEngine != nil || sharedSyncEngine != nil else {
@@ -657,7 +665,7 @@ final class CKSyncEngineCoordinator: SyncEnqueuing {
         }
         cancelDeferredSendTask()
         needsTrailingSend = false
-        if privateSyncEngine == nil && sharedSyncEngine == nil {
+        if privateSyncEngine == nil, sharedSyncEngine == nil {
             initializeEngines()
         }
         guard privateSyncEngine != nil || sharedSyncEngine != nil else {

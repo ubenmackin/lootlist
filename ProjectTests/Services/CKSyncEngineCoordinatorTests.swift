@@ -706,6 +706,135 @@ final class CKSyncEngineCoordinatorTests: XCTestCase {
         }
     }
 
+    func testStuckRecordClearsAfterSystemFieldRefresh() async throws {
+        // WHY exactly-once: a sent row stamped with its server tag must leave the pending scan for good.
+        let recordName = "stuck-clear-1"
+        let context = try XCTUnwrap(cacheService.context)
+        context.insert(QuestCache(
+            recordName: recordName,
+            familyRecordName: "active-family",
+            assigneeRecordName: "hero",
+            templateRecordName: "tpl",
+            weekOf: Date(),
+            questName: "Stuck Quest",
+            isActive: true,
+            goldReward: 5,
+            xpReward: 50,
+            rarity: "common",
+            scheduleType: "weeklyFlexible",
+            isAllOrNothing: false,
+            approvalMode: "autoApprove",
+            descriptionText: nil,
+            createdByRecordName: "user",
+            changeTag: nil
+        ))
+        try context.save()
+
+        let zoneID = CKRecordZone.ID(zoneName: "stuck-clear-zone", ownerName: CKCurrentUserDefaultName)
+        let scanner = try BackgroundCacheActor(container: XCTUnwrap(cacheService.container))
+        let before = await scanner.fetchPendingRecordIDs(
+            familyRecordName: "active-family",
+            zoneID: zoneID,
+            trackedDroppedIdentities: []
+        )
+        XCTAssertTrue(
+            before.recordIDsToEnqueue.map(\.recordName).contains(recordName),
+            "Never-synced row must appear in the pending scan before the send"
+        )
+
+        let savedRecord = CKRecord(recordType: Quest.recordType, recordID: CKRecord.ID(recordName: recordName, zoneID: zoneID))
+        delegateHandler.simulateSentRecordSaves([savedRecord])
+        let refresh = SystemFieldRefresh(
+            recordName: recordName,
+            type: .quest,
+            changeTag: "server-tag-1",
+            encodedSystemFields: Data("sys".utf8),
+            lastSyncedXP: nil
+        )
+        let outcome = await scanner.updateSystemFields([refresh], familyRecordName: "active-family")
+        guard case .updated = outcome else {
+            XCTFail("Server-acked refresh must stamp the cached row, got \(outcome)")
+            return
+        }
+
+        let after = await scanner.fetchPendingRecordIDs(
+            familyRecordName: "active-family",
+            zoneID: zoneID,
+            trackedDroppedIdentities: []
+        )
+        XCTAssertFalse(
+            after.recordIDsToEnqueue.map(\.recordName).contains(recordName),
+            "Stamped row must leave the pending scan after system-field refresh"
+        )
+        XCTAssertEqual(coordinator.pendingUploadCount, 0, "Pending count must stay 0 with no new local mutation")
+    }
+
+    func testRetryBudgetExhaustsWithToast() async throws {
+        // WHY bounded retry: the fourth consecutive transient failure must discard with a toast, not re-enqueue silently.
+        let toastManager = ToastManager()
+        let resolver = CKSyncConflictResolver(cacheService: cacheService, appState: appState)
+        let bgActor = try BackgroundCacheActor(container: XCTUnwrap(cacheService.container))
+        let delegate = CKSyncEngineDelegateHandler(
+            backgroundCache: bgActor,
+            conflictResolver: resolver,
+            cacheService: cacheService,
+            appState: appState,
+            toastManager: toastManager
+        )
+        let testCoordinator = CKSyncEngineCoordinator(
+            cloudKitService: cloudKit,
+            delegateHandler: delegate,
+            appState: appState,
+            defaults: defaults
+        )
+        let container = MockCloudKitService.defaultContainer
+        let engine = CKSyncEngine(CKSyncEngine.Configuration(
+            database: container.privateCloudDatabase,
+            stateSerialization: nil,
+            delegate: delegate
+        ))
+
+        let zoneID = CKRecordZone.ID(zoneName: "retry-toast-zone", ownerName: CKCurrentUserDefaultName)
+        let familyRef = CKRecord.Reference(recordID: CKRecord.ID(recordName: "active-family", zoneID: zoneID), action: .none)
+        let profileRef = CKRecord.Reference(recordID: CKRecord.ID(recordName: "hero1", zoneID: zoneID), action: .none)
+        let entry = LedgerEntry(
+            profile: profileRef,
+            amount: 9,
+            description: "Bucket move",
+            date: Date(),
+            source: LedgerSource.transfer.rawValue,
+            bucketKind: BucketKind.shortTermSave.rawValue,
+            fromBucket: BucketKind.spend.rawValue,
+            toBucket: BucketKind.shortTermSave.rawValue,
+            family: familyRef,
+            id: CKRecord.ID(recordName: "ledger_retry_exhaust_toast", zoneID: zoneID)
+        )
+        let record = entry.toRecord()
+        cacheService.markCacheFreshForTests(familyRecordName: "active-family", type: .ledgerEntry)
+
+        let budget = AppConstants.CloudKit.backoffScheduleNanos.count
+        for _ in 0 ..< budget {
+            XCTAssertTrue(testCoordinator.scheduleRetry(for: record.recordID, isOwner: true))
+        }
+        XCTAssertFalse(
+            testCoordinator.scheduleRetry(for: record.recordID, isOwner: true),
+            "Spent budget must refuse the fourth retry"
+        )
+
+        await delegate.simulateFailedRecordSaves(
+            [(record: record, error: CKError(.networkUnavailable))],
+            syncEngine: engine
+        )
+
+        XCTAssertEqual(toastManager.toasts.count, 1, "Exhausted budget must surface one discard toast")
+        XCTAssertEqual(toastManager.toasts.first?.type, .warning)
+        XCTAssertEqual(toastManager.toasts.first?.message, delegate.discardedSaveMessage(for: record))
+        XCTAssertFalse(
+            cacheService.isCacheAuthoritative(familyRecordName: "active-family", type: .ledgerEntry, scope: .private),
+            "Discard must invalidate freshness so the footnote stops rocking 1-to-Synced"
+        )
+    }
+
     // MARK: - Helpers
 
     private func makeValidSerializationData(pendingName: String, zoneID: CKRecordZone.ID) async throws -> Data {

@@ -787,17 +787,3 @@ actor BackgroundCacheActor {
         }
     }
 }
-
-private extension Logger {
-    func warning(_ message: String, family: String, zone: String) {
-        log(level: .default, "\(message, privacy: .public) family=\(family, privacy: .private) zone=\(zone, privacy: .private)")
-    }
-
-    func info(_ message: String, family: String, zone: String) {
-        log(level: .info, "\(message, privacy: .public) family=\(family, privacy: .private) zone=\(zone, privacy: .private)")
-    }
-
-    func error(_ message: String, family: String, zone: String) {
-        log(level: .error, "\(message, privacy: .public) family=\(family, privacy: .private) zone=\(zone, privacy: .private)")
-    }
-}
