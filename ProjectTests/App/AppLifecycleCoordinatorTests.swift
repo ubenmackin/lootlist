@@ -11,6 +11,8 @@ import Foundation
 import Synchronization
 import Testing
 
+// WHY lifecycle matrix: single-file trigger coverage keeps cross-pass transitions readable without splitting setup.
+
 // MARK: - Test Doubles
 
 /// WHY deterministic window: parked fetch proves single-flight collapse.
@@ -169,6 +171,7 @@ func makeLifecycle(
 
 // MARK: - AppLifecycleCoordinatorTests
 
+/// WHY shared scaffold: doubles plus transitions share one scope anchor, so splitting would scatter setup.
 @MainActor
 struct AppLifecycleCoordinatorTests {
     // MARK: CoordinatorState Atomic Transitions

@@ -68,6 +68,54 @@ extension AppLifecycleCoordinator {
         return await autoPayoutCoordinator.processEarlyPayout(heroRows: heroRows, familyRow: familyRow)
     }
 
+    /// Owner-gated manual rollover for a missing current week. Syncs first so the
+    /// carry-forward assign path observes reconciled cache, then mints missing
+    /// current-week pairs plus settles due payouts, returning one tally for toast display.
+    func requestForceRollover(now: Date = Date()) async -> RolloverOutcome {
+        guard let appState,
+              let family = appState.family,
+              let currentProfile = appState.currentProfile,
+              currentProfile.role.isParent
+        else {
+            logger.debug("Force rollover skipped: no parent session.")
+            return RolloverOutcome(settled: 0, swept: 0, carried: 0, skipReason: .notParentOrNoFamily)
+        }
+        await executeCoreSyncSequence(forceSnapshot: true)
+        // WHY settle on healed scope: snapshot may have corrected the owner flag, so carry targets the right database.
+        healStaleOwnerFlag()
+        guard let autoPayoutCoordinator else {
+            logger.warning("Force rollover skipped: no payout coordinator")
+            return RolloverOutcome(settled: 0, swept: 0, carried: 0, skipReason: .notParentOrNoFamily)
+        }
+        // WHY cache-derived roster: lifecycle owns no FamilyService, so heroes resolve from cache to reuse the single assign path.
+        let zoneID = appState.familyZoneID ?? family.id.zoneID
+        let heroCaches = appState.cacheService?.fetchProfiles(family: family.id.recordName).filter { $0.roleEnum == .hero && $0.isActive } ?? []
+        let heroes = heroCaches.map { $0.toProfile(zoneID: zoneID) }
+        let forced = await autoPayoutCoordinator.forceCarryForwardCurrentWeek(family: family, heroes: heroes, now: now)
+        if forced.skipReason == .alreadyProcessing {
+            return forced
+        }
+        let settlement = await autoPayoutCoordinator.processPendingPayoutsIfDue(now: now)
+        // WHY combined tally: force mints missing weeks while settlement sweeps plus settles, so one toast reports both.
+        let combinedSettled = settlement.settled
+        let combinedSwept = settlement.swept
+        let combinedCarried = forced.carried + settlement.carried
+        if combinedSettled + combinedSwept + combinedCarried > 0 {
+            return RolloverOutcome(settled: combinedSettled, swept: combinedSwept, carried: combinedCarried, skipReason: nil)
+        }
+        return RolloverOutcome(
+            settled: combinedSettled,
+            swept: combinedSwept,
+            carried: combinedCarried,
+            skipReason: settlement.skipReason ?? forced.skipReason
+        )
+    }
+
+    /// WHY display-truth: stuck saves name the stall without promoting cache freshness.
+    var stuckRecordDiagnostic: String? {
+        (syncCoordinator as? CKSyncEngineCoordinator)?.lastStuckRecordDiagnostic
+    }
+
     /// Re-registers subscriptions and re-runs migrations/payouts when the
     /// active family zone changes. Recovered authenticated sessions may complete
     /// this transition before initial bootstrap has been marked complete.

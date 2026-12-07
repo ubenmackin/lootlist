@@ -385,6 +385,7 @@
 		C3D2D6D5ED2C4C3AA7F825F0 /* Logger+Category.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC02A768138E56387949BEB1 /* Logger+Category.swift */; };
 		C44E72CB68DA59DE165F6D2E /* CKSyncEngineTests+ConflictResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC9C5B09945933E0C31DA59A /* CKSyncEngineTests+ConflictResolver.swift */; };
 		C631317D746E8FA61D9FFD57 /* SpendingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73A3BCDCE42EAFF95C1D695D /* SpendingService.swift */; };
+		C6B71DFA3598D54AF63CD3BD /* CKSyncEngineDelegateHandler+PostSendRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B402B1FAC99F2C51901B4E /* CKSyncEngineDelegateHandler+PostSendRefresh.swift */; };
 		C6E89D6F60490A0984AC777E /* MultiPartQuestCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E142B10D38711DAC4A7292 /* MultiPartQuestCard.swift */; };
 		C801E21300399270F8BC29F9 /* TreasuryViewModelTransferCollisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74114C21EC0E2837E55792D5 /* TreasuryViewModelTransferCollisionTests.swift */; };
 		C858F8205B3AADAE18F68327 /* Achievement.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB74BA7516355BF020EC5048 /* Achievement.swift */; };
@@ -449,6 +450,7 @@
 		E4D4C068A6C2EA345A4B1C14 /* QuestAssignmentEditFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80A303FCB66AF98876625694 /* QuestAssignmentEditFormView.swift */; };
 		E631DC9332F7895F52928787 /* BackgroundCacheActor+Maintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1340E21780794CFD5CA1E0 /* BackgroundCacheActor+Maintenance.swift */; };
 		E6422527DABCC4BFA26C4ABD /* JourneyZoneDecorations.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A3A5F8187EDF573AA7C593 /* JourneyZoneDecorations.swift */; };
+		E6447044C4B6DB9A317A134C /* AppLifecycleCoordinatorTests+ForceRollover.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF5A5C0D15ED0698DAF2A484 /* AppLifecycleCoordinatorTests+ForceRollover.swift */; };
 		E65D61D436712386B7BD73E2 /* LedgerSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DFE664C97DE662F97840922 /* LedgerSource.swift */; };
 		E70AB0791C7BE6A45EB91F91 /* AppLifecycleCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D86F4AD3247A61B61DB1836 /* AppLifecycleCoordinatorTests.swift */; };
 		E84A0AA99B0109AC2CD5D8CF /* GoalCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B88BE82D0CEA435EDBA36936 /* GoalCardView.swift */; };
@@ -907,11 +909,13 @@
 		BE2A3DEE969995755BD41BCF /* AppLifecycleCoordinator+Reconciliation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppLifecycleCoordinator+Reconciliation.swift"; sourceTree = "<group>"; };
 		BEA32A99EF7AD83493CB7E19 /* SampleData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleData.swift; sourceTree = "<group>"; };
 		BF2ED03FA419C3E379E073EC /* PayoutDetailContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PayoutDetailContentView.swift; sourceTree = "<group>"; };
+		BF5A5C0D15ED0698DAF2A484 /* AppLifecycleCoordinatorTests+ForceRollover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppLifecycleCoordinatorTests+ForceRollover.swift"; sourceTree = "<group>"; };
 		BFBA39E16A8B1813AFDEF895 /* LootListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LootListTests.swift; sourceTree = "<group>"; };
 		C0168D33CAFC7EF9E0B61580 /* OnboardingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingUITests.swift; sourceTree = "<group>"; };
 		C18CEAF67B8C5FB11FF2E43D /* InterestServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InterestServiceTests.swift; sourceTree = "<group>"; };
 		C1F0F595013479C502D729A0 /* AuthStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthStateMachine.swift; sourceTree = "<group>"; };
 		C24BEFCDC73800CD6F28197F /* IdentityTokenCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityTokenCache.swift; sourceTree = "<group>"; };
+		C2B402B1FAC99F2C51901B4E /* CKSyncEngineDelegateHandler+PostSendRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CKSyncEngineDelegateHandler+PostSendRefresh.swift"; sourceTree = "<group>"; };
 		C330ACAE67922B0B30148B77 /* RewardEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewardEvent.swift; sourceTree = "<group>"; };
 		C4D2AAE5B40F47912BEC0B6B /* HeroHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeroHomeView.swift; sourceTree = "<group>"; };
 		C524EBFE912D2CE3C922C4B5 /* AchievementService+Defaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AchievementService+Defaults.swift"; sourceTree = "<group>"; };
@@ -1216,6 +1220,7 @@
 				A60EC5F0298C193331F561F4 /* CKSyncEngineCoordinator+State.swift */,
 				9B6076B9096995404AD21385 /* CKSyncEngineDelegateHandler.swift */,
 				FA88E0D7A71024989CEC405C /* CKSyncEngineDelegateHandler+Hydration.swift */,
+				C2B402B1FAC99F2C51901B4E /* CKSyncEngineDelegateHandler+PostSendRefresh.swift */,
 				5C3ABA1D09005EC293F24135 /* CloudKitService.swift */,
 				DA2A0BAFB2533A502E452271 /* CloudKitService+Fetch.swift */,
 				1B0D1C2C7EE76549042B2034 /* CloudKitService+Query.swift */,
@@ -1707,6 +1712,7 @@
 				2BADEAF0E5EF4394167FB116 /* AppDelegateBackgroundTaskTests.swift */,
 				4D86F4AD3247A61B61DB1836 /* AppLifecycleCoordinatorTests.swift */,
 				B203614B80284BC1F3D691E4 /* AppLifecycleCoordinatorTests+AccountChanges.swift */,
+				BF5A5C0D15ED0698DAF2A484 /* AppLifecycleCoordinatorTests+ForceRollover.swift */,
 				ADCF93C3FA2FCF0F94FBA4EE /* AppStateTests.swift */,
 				48B825EFCA1D05ADB154FA69 /* AuthenticationCoordinatorSharedZonePresenceTests.swift */,
 			);
@@ -1942,7 +1948,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					31C5E72175BCACDAFBA85611 = {
 						DevelopmentTeam = LYYD96F2J8;
@@ -2073,6 +2079,7 @@
 				0C52EA1716B5DC52549722FB /* CKSyncEngineCoordinator+State.swift in Sources */,
 				773530024D1B1E916C27170E /* CKSyncEngineCoordinator.swift in Sources */,
 				F9956331B011AFB9F0403F9B /* CKSyncEngineDelegateHandler+Hydration.swift in Sources */,
+				C6B71DFA3598D54AF63CD3BD /* CKSyncEngineDelegateHandler+PostSendRefresh.swift in Sources */,
 				3BAFA13490A68A51609472C2 /* CKSyncEngineDelegateHandler.swift in Sources */,
 				0B88EDE3C487D4A6D398A8D9 /* CacheConversions.swift in Sources */,
 				D3420451322FE7FC865E19A5 /* CacheFirst.swift in Sources */,
@@ -2413,6 +2420,7 @@
 				0F875494740B30818381D710 /* ActiveFamilyScopeGuardTests.swift in Sources */,
 				D65F8D6482395A57D6289666 /* AppDelegateBackgroundTaskTests.swift in Sources */,
 				F98B10A355370EDA4A7F0431 /* AppLifecycleCoordinatorTests+AccountChanges.swift in Sources */,
+				E6447044C4B6DB9A317A134C /* AppLifecycleCoordinatorTests+ForceRollover.swift in Sources */,
 				E70AB0791C7BE6A45EB91F91 /* AppLifecycleCoordinatorTests.swift in Sources */,
 				BB97F4E07462D3B76705389F /* AppStateTests.swift in Sources */,
 				C9AD59063A45F1E514E9987E /* AuthenticationCoordinatorSharedZonePresenceTests.swift in Sources */,

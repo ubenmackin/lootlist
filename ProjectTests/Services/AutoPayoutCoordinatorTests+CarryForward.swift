@@ -335,4 +335,90 @@ extension AutoPayoutCoordinatorTests {
         #expect(afterReRun.first?.isActive == false)
         #expect(ctx.toastManager.toasts.count == toastsBeforeReRun)
     }
+
+    @Test
+    func `carry forward creates current week when missing`() async throws {
+        let ctx = try setupServices(heroPayoutPolicy: .realTime)
+
+        let currentWeek = WeekMath.startOfWeek(for: Date(), payoutDay: .sunday)
+        let pastWeek = try #require(Calendar.iso8601UTC.date(byAdding: .day, value: -7, to: currentWeek))
+
+        let template = try await seedActiveTemplateAndPastQuest(
+            ctx: ctx,
+            assignee: ctx.heroProfile.id,
+            weekOf: pastWeek
+        )
+
+        let empty = ctx.cache.fetchQuests(
+            family: ctx.family.id.recordName,
+            weekInRange: WeekMath.weekRange(starting: currentWeek)
+        )
+        #expect(empty.isEmpty)
+
+        let heroes = try await ctx.familyService.fetchHeroes(for: ctx.family)
+        let forced = await ctx.coordinator.forceCarryForwardCurrentWeek(family: ctx.family, heroes: heroes, now: currentWeek)
+        #expect(forced.carried == 1)
+        #expect(forced.skipReason == nil)
+
+        _ = await ctx.coordinator.processPendingPayoutsIfDue(now: currentWeek)
+
+        let currentWeekQuests = ctx.cache.fetchQuests(
+            family: ctx.family.id.recordName,
+            weekInRange: WeekMath.weekRange(starting: currentWeek)
+        )
+        let actives = currentWeekQuests.filter {
+            $0.isActive && $0.templateRecordName == template.id.recordName && $0.assigneeRecordName == ctx.heroProfile.id.recordName
+        }
+        #expect(actives.count == 1)
+        #expect(currentWeekQuests.filter(\.isActive).count == 1)
+        let carried = try #require(actives.first)
+        #expect(carried.weekOf == WeekMath.startOfWeek(for: currentWeek, payoutDay: .sunday))
+        #expect(carried.weekOf == currentWeek)
+    }
+
+    @Test
+    func `carry forward skips inactive tombstone block`() async throws {
+        let ctx = try setupServices(heroPayoutPolicy: .realTime)
+
+        let currentWeek = WeekMath.startOfWeek(for: Date(), payoutDay: .sunday)
+        let pastWeek = try #require(Calendar.iso8601UTC.date(byAdding: .day, value: -7, to: currentWeek))
+
+        let template = try await seedActiveTemplateAndPastQuest(
+            ctx: ctx,
+            assignee: ctx.heroProfile.id,
+            weekOf: pastWeek
+        )
+
+        var tombstone = Quest(
+            template: CKRecord.Reference(recordID: template.id, action: .none),
+            assignee: CKRecord.Reference(recordID: ctx.heroProfile.id, action: .none),
+            goldReward: 500,
+            xpReward: 50,
+            scheduleType: .weeklyFlexible,
+            targetCount: 1,
+            isAllOrNothing: false,
+            approvalMode: .autoApprove,
+            weekOf: currentWeek,
+            createdBy: CKRecord.Reference(recordID: ctx.parentProfile.id, action: .none),
+            family: CKRecord.Reference(recordID: ctx.family.id, action: .none),
+            name: "Tombstone",
+            id: CKRecord.ID(recordName: "tombstone-current-cf", zoneID: ctx.family.id.zoneID)
+        )
+        tombstone.active = false
+        await ctx.cache.upsertQuest(tombstone)
+
+        let heroes = try await ctx.familyService.fetchHeroes(for: ctx.family)
+        let forced = await ctx.coordinator.forceCarryForwardCurrentWeek(family: ctx.family, heroes: heroes, now: currentWeek)
+        #expect(forced.carried == 0)
+
+        let currentWeekQuests = ctx.cache.fetchQuests(
+            family: ctx.family.id.recordName,
+            weekInRange: WeekMath.weekRange(starting: currentWeek)
+        )
+        let actives = currentWeekQuests.filter {
+            $0.isActive && $0.templateRecordName == template.id.recordName && $0.assigneeRecordName == ctx.heroProfile.id.recordName
+        }
+        #expect(actives.count == 0)
+        #expect(currentWeekQuests.filter(\.isActive).count == 0)
+    }
 }

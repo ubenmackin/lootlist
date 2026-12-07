@@ -9,6 +9,7 @@ import CloudKit
 import Foundation
 import os
 
+/// WHY shared retry state: engine callbacks share fail-closed accounting, so splitting would scatter recovery.
 @MainActor
 final class CKSyncEngineDelegateHandler: CKSyncEngineDelegate {
     /// Per-type ingest result so callers stamp only zero-failure types.
@@ -27,13 +28,13 @@ final class CKSyncEngineDelegateHandler: CKSyncEngineDelegate {
         var dropped: Int
     }
 
-    private let logger = Logger(category: "CKSyncEngineDelegateHandler")
+    let logger = Logger(category: "CKSyncEngineDelegateHandler")
 
-    private let cacheService: CacheService?
-    private var backgroundCache: BackgroundCacheActor?
+    let cacheService: CacheService?
+    var backgroundCache: BackgroundCacheActor?
     private let conflictResolver: CKSyncConflictResolver
-    private weak var appState: AppState?
-    private weak var coordinator: CKSyncEngineCoordinator?
+    weak var appState: AppState?
+    weak var coordinator: CKSyncEngineCoordinator?
     private weak var notificationService: NotificationService?
     private weak var toastManager: ToastManager?
 
@@ -194,7 +195,6 @@ final class CKSyncEngineDelegateHandler: CKSyncEngineDelegate {
                     await MainActor.run {
                         syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(recordID)])
                         syncEngine.state.add(pendingRecordZoneChanges: [.deleteRecord(recordID)])
-                        self.coordinator?.clearRetryState(for: recordID)
                     }
                     self.logger.warning("nextRecordZoneChangeBatch converted dangling pending save to delete for \(recordID.recordName, privacy: .private) — record absent locally")
                 } else {
@@ -210,8 +210,13 @@ final class CKSyncEngineDelegateHandler: CKSyncEngineDelegate {
                     self.logger.warning(
                         "nextRecordZoneChangeBatch pending save retained for \(recordID.recordName, privacy: .private) — \(fetchDetail, privacy: .public), retry scheduled with 30s deadline"
                     )
+                    // WHY triage name: a stuck row keeps its recordName plus type so the next pass can name it.
+                    let stuckType = await MainActor.run {
+                        self.stuckRecordTypeName(recordName: recordID.recordName, family: activeFamily)
+                    }
                     let isOwner = identity.databaseScope == .private
                     _ = await MainActor.run {
+                        self.coordinator?.noteStuckSaveDiagnostic(recordName: recordID.recordName, type: stuckType, reason: fetchDetail, family: activeFamily)
                         self.coordinator?.scheduleRetry(for: recordID, isOwner: isOwner)
                     }
                 }
@@ -679,74 +684,6 @@ final class CKSyncEngineDelegateHandler: CKSyncEngineDelegate {
         processFailedDeletes(sentEvent, syncEngine: syncEngine)
     }
 
-    /// WHY primitive inputs: the engine's sent-changes payload exposes no public initializer,
-    /// so the saved-record handling lives here where both the engine event and the DEBUG test
-    /// seam can drive it.
-    private func processSavedRecordSaves(_ savedRecords: [CKRecord]) {
-        for savedRecord in savedRecords {
-            coordinator?.clearRetryState(for: savedRecord.recordID)
-        }
-    }
-
-    private func checkSentTransferSkew(
-        _ sentEvent: CKSyncEngine.Event.SentRecordZoneChanges,
-        activeFamily: String
-    ) {
-        for savedRecord in sentEvent.savedRecords where savedRecord.recordType == LedgerEntry.recordType {
-            guard let source = savedRecord["source"] as? String, LedgerSource(rawValue: source) == .transfer else { continue }
-            let localDate: Date? = (savedRecord["date"] as? Date) ?? cacheService?.fetchLedgerEntry(recordName: savedRecord.recordID.recordName, family: activeFamily)?.date
-            guard let localDate else { continue }
-            let serverDate: Date? = savedRecord.creationDate ?? {
-                let data = savedRecord.encodedSystemFields
-                guard !data.isEmpty else { return nil }
-                do {
-                    return try NSKeyedUnarchiver.unarchivedObject(ofClass: CKRecord.self, from: data)?.creationDate
-                } catch {
-                    logger.warning("CKRecord systemFields decode failed for \(savedRecord.recordID.recordName, privacy: .private): \(error, privacy: .private)")
-                    return nil
-                }
-            }()
-            guard let serverDate else { continue }
-            WeekMath.logTransferSkewIfNeeded(localDate: localDate, serverDate: serverDate)
-        }
-    }
-
-    private func refreshSentSystemFields(
-        _ sentEvent: CKSyncEngine.Event.SentRecordZoneChanges,
-        activeFamily: String
-    ) async {
-        let refreshes = sentEvent.savedRecords.compactMap { savedRecord -> SystemFieldRefresh? in
-            guard let type = CachedRecordType.recordType(for: savedRecord.recordType) else {
-                logger.debug("Skipping sent saved record with unmappable type: \(savedRecord.recordType, privacy: .public)")
-                return nil
-            }
-            return SystemFieldRefresh(
-                recordName: savedRecord.recordID.recordName,
-                type: type,
-                changeTag: savedRecord.recordChangeTag,
-                encodedSystemFields: savedRecord.encodedSystemFields,
-                lastSyncedXP: type == .profile ? (savedRecord["xp"] as? Int) : nil
-            )
-        }
-        let writer = backgroundCache ?? appState?.backgroundCacheActor ?? cacheService?.backgroundWriter
-        let outcome: SystemFieldRefreshOutcome
-        if let writer {
-            outcome = await writer.updateSystemFields(refreshes, familyRecordName: activeFamily)
-            await cacheService?.flushBackgroundChangesToMainContext()
-        } else {
-            outcome = cacheService?.updateSystemFieldsOnMainActor(refreshes, familyRecordName: activeFamily) ?? .noMatches
-        }
-        switch outcome {
-        case .updated:
-            coordinator?.noteChangesProcessed()
-        case .noMatches:
-            break
-        case .saveFailed:
-            logger.error("Post-send system-field refresh failed to commit for \(refreshes.count, privacy: .private) record(s)")
-            coordinator?.noteCacheWriteFailure()
-        }
-    }
-
     private func resolveFailedSaves(
         _ sentEvent: CKSyncEngine.Event.SentRecordZoneChanges,
         syncEngine: CKSyncEngine
@@ -847,6 +784,8 @@ final class CKSyncEngineDelegateHandler: CKSyncEngineDelegate {
         let activeZone = appState?.familyZoneID
         for deletedRecordID in sentEvent.deletedRecordIDs {
             logger.info("Sent delete confirmed: \(deletedRecordID.recordName, privacy: .private)")
+            // WHY ack-only clear: the converted save resolves when its delete is acked, never during batch prep.
+            coordinator?.clearRetryState(for: deletedRecordID)
             let identity = ScopedRecordIdentity(
                 databaseScope: scope,
                 zoneID: deletedRecordID.zoneID,
@@ -870,13 +809,10 @@ final class CKSyncEngineDelegateHandler: CKSyncEngineDelegate {
             // Re-enqueue the delete for retry unless it's a permanent failure
             if error.code != .unknownItem, error.code != .zoneNotFound {
                 syncEngine.state.add(pendingRecordZoneChanges: [.deleteRecord(recordID)])
+            } else {
+                // WHY terminal clear: a permanently failed delete resolves nothing further, so its budget must not linger.
+                coordinator?.clearRetryState(for: recordID)
             }
         }
-    }
-}
-
-private extension Logger {
-    func warning(_ message: String, family: String, zone: String) {
-        log(level: .default, "\(message, privacy: .public) family=\(family, privacy: .private) zone=\(zone, privacy: .private)")
     }
 }

@@ -15,7 +15,13 @@ import SwiftData
 enum RecordBridge {
     private static let logger = Logger(category: "RecordBridge")
 
+    /// WHY triage seam: bridge rejections retain pending saves for retry, so the last
+    /// expected-vs-persisted triple stays readable for retry triage without widening pass criteria.
+    static var lastValidationFailureDiagnostic: String?
+
     static func record(for identity: ScopedRecordIdentity, cacheService: CacheService) -> CKRecord? {
+        // WHY clean slate: a successful bridge must not surface a prior row's triple.
+        lastValidationFailureDiagnostic = nil
         guard let familyRecordName = identity.familyRecordName else {
             logger.warning("RecordBridge aborted: ScopedRecordIdentity has no familyRecordName for recordID=\(identity.recordID.recordName, privacy: .private)")
             return nil
@@ -27,8 +33,16 @@ enum RecordBridge {
         let scope = identity.databaseScope
         for type in CachedRecordType.allCases {
             if let ck = resolvedRecord(for: type, name: name, zoneID: zoneID, cacheService: cacheService, expectedFamily: familyRecordName, expectedDatabase: scope) {
+                // WHY clean slate: an earlier type's rejection must not linger after a later type bridges.
+                lastValidationFailureDiagnostic = nil
                 return prepareRecord(ck, in: zoneID)
             }
+        }
+        // WHY stuck seam: fetch-miss (wrong family or deleted row) still persists the expected
+        // triple so retry triage sees the failing identity even when no row validated.
+        if lastValidationFailureDiagnostic == nil {
+            lastValidationFailureDiagnostic = "RecordBridge bridge missed entity record=\(name)"
+                + " expected family=\(familyRecordName) zone=\(zoneID.zoneName) scope=\(scope)"
         }
         logger.warning("RecordBridge could not find cached entity for recordID=\(name, privacy: .private)")
         return nil
@@ -372,6 +386,34 @@ enum RecordBridge {
         }
     }
 
+    /// WHY triple seam: outbound rejections keep pending saves, so expected-vs-persisted
+    /// family/zone/scope stays in one diagnostic for retry triage without widening pass criteria.
+    private static func recordValidationFailure(
+        entity: String,
+        name: String,
+        expectedFamily: String,
+        expectedZoneID: CKRecordZone.ID,
+        expectedScope: CKDatabase.Scope,
+        persistedFamily: String,
+        persistedZone: String?,
+        persistedScope: String?
+    ) {
+        let persistedZoneLabel = persistedZone ?? "nil"
+        let persistedScopeLabel = persistedScope ?? "nil"
+        lastValidationFailureDiagnostic = "RecordBridge validation failed entity=\(entity) record=\(name)"
+            + " expected family=\(expectedFamily) zone=\(expectedZoneID.zoneName) scope=\(expectedScope)"
+            + " got family=\(persistedFamily) zone=\(persistedZoneLabel) scope=\(persistedScopeLabel)"
+        logger.warning(
+            """
+            RecordBridge validation failed entity=\(entity, privacy: .public) record=\(name, privacy: .private) \
+            expected family=\(expectedFamily, privacy: .private) zone=\(expectedZoneID.zoneName, privacy: .private) \
+            scope=\(String(describing: expectedScope), privacy: .public) \
+            got family=\(persistedFamily, privacy: .private) zone=\(persistedZoneLabel, privacy: .private) \
+            scope=\(persistedScopeLabel, privacy: .public)
+            """
+        )
+    }
+
     private static func validateScopedRecord(
         _ cache: some FamilyScopedCache,
         expectedFamily: String,
@@ -381,10 +423,29 @@ enum RecordBridge {
         name: String
     ) -> Bool {
         if cache.familyRecordName != expectedFamily {
-            logger.warning(
-                "RecordBridge family mismatch for \(entity) \(name) expected \(expectedFamily) got \(cache.familyRecordName)",
-                family: expectedFamily,
-                zone: expectedZoneID.zoneName
+            recordValidationFailure(
+                entity: entity,
+                name: name,
+                expectedFamily: expectedFamily,
+                expectedZoneID: expectedZoneID,
+                expectedScope: expectedDatabaseScope,
+                persistedFamily: cache.familyRecordName,
+                persistedZone: cache.sourceZoneName,
+                persistedScope: cache.sourceDatabaseScope
+            )
+            return false
+        }
+        // WHY zone-is-partition: same family in another zone must not bridge.
+        if cache.sourceZoneName != expectedZoneID.zoneName {
+            recordValidationFailure(
+                entity: entity,
+                name: name,
+                expectedFamily: expectedFamily,
+                expectedZoneID: expectedZoneID,
+                expectedScope: expectedDatabaseScope,
+                persistedFamily: cache.familyRecordName,
+                persistedZone: cache.sourceZoneName,
+                persistedScope: cache.sourceDatabaseScope
             )
             return false
         }
@@ -403,10 +464,15 @@ enum RecordBridge {
                 )
                 return true
             }
-            logger.warning(
-                "RecordBridge database scope mismatch for \(entity) \(name) expected \(String(describing: expectedDatabaseScope)) got \(cache.sourceDatabaseScope ?? "nil")",
-                family: expectedFamily,
-                zone: expectedZoneID.zoneName
+            recordValidationFailure(
+                entity: entity,
+                name: name,
+                expectedFamily: expectedFamily,
+                expectedZoneID: expectedZoneID,
+                expectedScope: expectedDatabaseScope,
+                persistedFamily: cache.familyRecordName,
+                persistedZone: cache.sourceZoneName,
+                persistedScope: cache.sourceDatabaseScope
             )
             return false
         }
@@ -438,21 +504,47 @@ enum RecordBridge {
     private static func bridgeFamily(name: String, zoneID: CKRecordZone.ID, cacheService: CacheService, expectedFamily: String, expectedDatabase: CKDatabase.Scope) -> CKRecord? {
         guard let cache = cacheService.fetchFamily(recordName: name) else { return nil }
         if cache.recordName != expectedFamily {
-            logger.warning(
-                "RecordBridge family mismatch for family \(name) expected \(expectedFamily) got \(cache.recordName)",
-                family: expectedFamily,
-                zone: zoneID.zoneName
+            recordValidationFailure(
+                entity: "family",
+                name: name,
+                expectedFamily: expectedFamily,
+                expectedZoneID: zoneID,
+                expectedScope: expectedDatabase,
+                persistedFamily: cache.recordName,
+                persistedZone: cache.sourceZoneName,
+                persistedScope: cache.sourceDatabaseScope
+            )
+            return nil
+        }
+        // WHY zone-is-partition: same family in another zone must not bridge.
+        if cache.sourceZoneName != zoneID.zoneName {
+            recordValidationFailure(
+                entity: "family",
+                name: name,
+                expectedFamily: expectedFamily,
+                expectedZoneID: zoneID,
+                expectedScope: expectedDatabase,
+                persistedFamily: cache.recordName,
+                persistedZone: cache.sourceZoneName,
+                persistedScope: cache.sourceDatabaseScope
             )
             return nil
         }
         if cache.validatedDatabaseScope(expectedScope: expectedDatabase) == nil {
-            logger.warning(
-                "RecordBridge database scope mismatch for family \(name) expected \(String(describing: expectedDatabase)) got \(cache.sourceDatabaseScope ?? "nil")",
-                family: expectedFamily,
-                zone: zoneID.zoneName
+            recordValidationFailure(
+                entity: "family",
+                name: name,
+                expectedFamily: expectedFamily,
+                expectedZoneID: zoneID,
+                expectedScope: expectedDatabase,
+                persistedFamily: cache.recordName,
+                persistedZone: cache.sourceZoneName,
+                persistedScope: cache.sourceDatabaseScope
             )
             return nil
         }
+        // WHY clean slate: family bridge success must not retain a prior row's triple.
+        lastValidationFailureDiagnostic = nil
         return cache.toFamily(zoneID: zoneID).toRecord()
     }
 
@@ -493,11 +585,5 @@ enum RecordBridge {
         }
 
         return record
-    }
-}
-
-private extension Logger {
-    func warning(_ message: String, family: String, zone: String) {
-        log(level: .default, "\(message, privacy: .public) family=\(family, privacy: .private) zone=\(zone, privacy: .private)")
     }
 }

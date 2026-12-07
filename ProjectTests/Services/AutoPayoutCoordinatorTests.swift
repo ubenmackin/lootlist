@@ -720,7 +720,7 @@ extension AutoPayoutCoordinatorTests {
 
         let unified = ctx.toastManager.toasts.filter { $0.message.hasPrefix("New week ready:") }
         #expect(unified.count == 1)
-        #expect(unified.first?.message == "New week ready: 0 payouts settled, 0 old quests retired, 1 quest carried forward.")
+        #expect(unified.first?.message == "New week ready: 0 payouts settled, 1 old quest retired, 1 quest carried forward.")
         #expect(unified.first?.type == .info)
     }
 }

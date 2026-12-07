@@ -50,7 +50,7 @@ struct FocusDecimalPadDismissModifier: ViewModifier {
     private func insertSeparator() {
         guard let amountText else { return }
         let current = amountText.wrappedValue
-        if current.contains(".") && current.contains(",") {
+        if current.contains("."), current.contains(",") {
             return
         }
         if let separator = current.first(where: { $0 == "." || $0 == "," }) {

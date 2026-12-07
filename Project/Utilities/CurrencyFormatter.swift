@@ -120,11 +120,6 @@ enum CurrencyFormatter: Sendable {
         return quantizeToPennies(NSDecimalNumber(value: dollars).decimalValue)
     }
 
-    @available(*, deprecated, renamed: "legacyDollarsToPennies")
-    static func dollarsToPennies(_ dollars: Double) -> Int64? {
-        legacyDollarsToPennies(dollars)
-    }
-
     /// Locale-aware text entry parsed straight to whole pennies.
     static func pennies(from text: String, locale: Locale = .current) -> Int64? {
         guard let dollars = decimal(from: text, locale: locale) else { return nil }

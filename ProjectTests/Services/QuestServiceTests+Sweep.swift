@@ -11,6 +11,19 @@ import Foundation
 import Testing
 
 @MainActor
+private final class SweepRecordingSync: SyncEnqueuing {
+    var saved: [String] = []
+    func enqueueSave(recordID: CKRecord.ID, isOwner _: Bool) {
+        saved.append(recordID.recordName)
+    }
+
+    func enqueueDelete(recordID _: CKRecord.ID, isOwner _: Bool) {}
+    func batchEnqueueSave(recordIDs: [CKRecord.ID], isOwner _: Bool) {
+        saved.append(contentsOf: recordIDs.map(\.recordName))
+    }
+}
+
+@MainActor
 struct QuestServiceSweepTests {
     private struct Scaffold {
         let cloudKit: MockCloudKitService
@@ -196,5 +209,71 @@ struct QuestServiceSweepTests {
         #expect(swept.first?.active == false)
         let cached = cache.fetchQuests(family: family.id.recordName).first { $0.recordName == "past-quest-active" }
         #expect(cached?.isActive == false, "Past quest must be deactivated after successful sweep")
+    }
+
+    @Test
+    func `sweep expires unpaid past week`() async throws {
+        let scaffold = try makeScaffold()
+        let cache = scaffold.cache
+        let questService = scaffold.questService
+        let family = scaffold.family
+        let parent = scaffold.parent
+        let hero = scaffold.hero
+        let cal = Calendar.iso8601UTC
+        let now = try #require(cal.date(from: DateComponents(year: 2026, month: 8, day: 10, hour: 12)))
+        let currentWeek = WeekMath.startOfWeek(for: now, payoutDay: .sunday)
+        let pastWeek = try #require(cal.date(byAdding: .day, value: -7, to: currentWeek))
+
+        await seedQuest(cache, family: family, hero: hero, parent: parent, weekOf: pastWeek, recordName: "past-quest-unpaid")
+        cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .quest)
+
+        // WHY unpaid must not gate expiry: elapsed window retires even without a paid period.
+        let unpaid = AllowancePeriod(
+            weekOf: pastWeek,
+            profile: CKRecord.Reference(recordID: hero.id, action: .none),
+            questsTotal: 1,
+            family: CKRecord.Reference(recordID: family.id, action: .none),
+            id: CKRecord.ID(recordName: "period-unpaid", zoneID: family.id.zoneID)
+        )
+        await cache.upsertAllowancePeriod(unpaid)
+        cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .allowancePeriod)
+
+        let recorder = SweepRecordingSync()
+        questService.syncCoordinator = recorder
+
+        let swept = try await questService.sweepExpiredQuests(family: family, currentWeekOf: currentWeek)
+
+        #expect(swept.count == 1, "Sweep must deactivate the elapsed past-week quest even when its period is unpaid")
+        #expect(swept.first?.active == false)
+        let cached = cache.fetchQuests(family: family.id.recordName).first { $0.recordName == "past-quest-unpaid" }
+        #expect(cached?.isActive == false, "Unpaid past-week quest must be inactive after sweep")
+        #expect(recorder.saved.contains("past-quest-unpaid"), "Sweep must enqueue the deactivated quest save")
+    }
+
+    @Test
+    func `sweep preserves current week`() async throws {
+        let scaffold = try makeScaffold()
+        let cache = scaffold.cache
+        let questService = scaffold.questService
+        let family = scaffold.family
+        let parent = scaffold.parent
+        let hero = scaffold.hero
+        let cal = Calendar.iso8601UTC
+        let now = try #require(cal.date(from: DateComponents(year: 2026, month: 8, day: 10, hour: 12)))
+        let currentWeek = WeekMath.startOfWeek(for: now, payoutDay: .sunday)
+
+        await seedQuest(cache, family: family, hero: hero, parent: parent, weekOf: currentWeek, recordName: "current-quest-active")
+        cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .quest)
+        cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .allowancePeriod)
+
+        let recorder = SweepRecordingSync()
+        questService.syncCoordinator = recorder
+
+        let swept = try await questService.sweepExpiredQuests(family: family, currentWeekOf: currentWeek)
+
+        #expect(swept.isEmpty, "Sweep must preserve current-week quests even when unpaid")
+        let cached = cache.fetchQuests(family: family.id.recordName).first { $0.recordName == "current-quest-active" }
+        #expect(cached?.isActive == true, "Current-week quest must stay active after sweep")
+        #expect(!recorder.saved.contains("current-quest-active"), "Sweep must not enqueue a save for a preserved quest")
     }
 }
