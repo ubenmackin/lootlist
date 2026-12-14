@@ -43,6 +43,19 @@ enum BucketKind: String, CaseIterable, Sendable {
         }
     }
 
+    /// Single owner for Simple Mode branching — views hide advanced buckets when on.
+    static var advancedBucketsHidden: Bool {
+        FeatureFlags.simpleSavingsMode
+    }
+
+    /// Advanced save buckets hidden by Simple Mode; spend always stays visible.
+    var isAdvanced: Bool {
+        switch self {
+        case .shortTermSave, .longTermSave: true
+        case .spend: false
+        }
+    }
+
     /// WHY single truth: raw bucket strings decode in one place so cache rows and grouped snapshots never drift.
     static func decode(_ raw: String?) -> BucketKind? {
         raw.flatMap { BucketKind(rawValue: $0) }

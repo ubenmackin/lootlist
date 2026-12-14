@@ -17,20 +17,24 @@ struct FamilyDashboardPendingQueueView: View {
     let viewerIsHero: Bool
     let onApprove: (QuestCompletionCache) -> Void
     let onReject: (QuestCompletionCache) -> Void
+    let onApproveAll: ([QuestCompletionCache]) -> Void
 
     var body: some View {
         if !pending.isEmpty, !viewerIsHero {
             VStack(alignment: .leading, spacing: 12) {
                 SectionHeader("PENDING APPROVAL QUEUE") {
-                    Text("\(pending.count)")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule()
-                                .fill(Color(DesignSystemConstants.Colors.pendingAmber))
-                        )
+                    HStack(spacing: 8) {
+                        Text("\(pending.count)")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(Color(DesignSystemConstants.Colors.pendingAmber))
+                            )
+                        approveAllButton()
+                    }
                 }
 
                 VStack(spacing: 8) {
@@ -131,5 +135,26 @@ struct FamilyDashboardPendingQueueView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Approve \(questName) for \(approvalLabel)")
         .accessibilityIdentifier("dashboard.approveButton-\(completion.recordName)")
+    }
+
+    private func approveAllButton() -> some View {
+        Button {
+            onApproveAll(pending)
+        } label: {
+            Text("Approve All")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule()
+                        .fill(Color(DesignSystemConstants.Colors.primaryGreen))
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(pending.isEmpty)
+        .accessibilityLabel("Approve all pending completions")
+        .accessibilityIdentifier("dashboard.approveAllButton")
     }
 }

@@ -190,6 +190,7 @@ extension QuestCompletionCache {
             }
             completion.verifiedDate = verifiedDate
             completion.xpCredited = xpCredited
+            completion.note = note
             return completion
         }
     }

@@ -483,6 +483,7 @@ extension NotificationEventType {
         case .trophyEarned: "trophyEarnedNotificationsEnabled"
         case .streakMilestone: "streakMilestoneNotificationsEnabled"
         case .rolloverNudge: "rolloverNudgeNotificationsEnabled"
+        case .choreDueReminder: "choreDueReminderNotificationsEnabled"
         }
     }
 }

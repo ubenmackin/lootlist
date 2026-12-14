@@ -170,6 +170,7 @@ struct FamilyDashboardView: View {
     @State private var transactionVM: HeroLedgerViewModel?
     @State private var maxChildCardHeight: CGFloat?
     @State private var isProcessingPayout = false
+    @State private var isApprovingAll = false
     @State private var rebuildTask: Task<Void, Never>?
 
     private var targetFamilyForStale: String {
@@ -677,6 +678,9 @@ private extension FamilyDashboardView {
             },
             onReject: { completion in
                 Task { await rejectCompletion(completion) }
+            },
+            onApproveAll: { completions in
+                Task { await approveAllCompletions(completions) }
             }
         )
     }
@@ -701,6 +705,43 @@ private extension FamilyDashboardView {
         } catch {
             toastManager.show(
                 message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription,
+                type: .error
+            )
+        }
+    }
+
+    @MainActor
+    func approveAllCompletions(_ completions: [QuestCompletionCache]) async {
+        // WHY single-flight: double-taps coalesce so rapid Approve All taps never interleave verify batches.
+        guard !isApprovingAll, !completions.isEmpty, let row = currentProfileRow else { return }
+        isApprovingAll = true
+        defer { isApprovingAll = false }
+        let parent = row.toProfile(zoneID: appState.resolvedFamilyZoneID())
+        var approvedCount = 0
+        var failedCount = 0
+        for completion in completions {
+            do {
+                _ = try await questService.verify(questLog: completion, by: parent)
+                approvedCount += 1
+            } catch {
+                failedCount += 1
+            }
+        }
+        rebuild()
+        if approvedCount > 0, failedCount > 0 {
+            toastManager.show(
+                message: "Approved \(approvedCount) completion\(approvedCount == 1 ? "" : "s"), but couldn't approve \(failedCount) — please try again.",
+                type: .warning
+            )
+        } else if approvedCount > 0 {
+            HapticsService.success()
+            toastManager.show(
+                message: "Approved \(approvedCount) completion\(approvedCount == 1 ? "" : "s").",
+                type: .success
+            )
+        } else if failedCount > 0 {
+            toastManager.show(
+                message: "Couldn't approve \(failedCount) completion\(failedCount == 1 ? "" : "s") — please try again.",
                 type: .error
             )
         }

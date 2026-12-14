@@ -127,8 +127,8 @@ final class NotificationRouter: NSObject, @preconcurrency UNUserNotificationCent
             // A completion is awaiting review — surface the pending list with
             // the completing hero as context.
             return .pendingVerifications(heroRecordName: profileID)
-        case .questAssigned, .questCompleted, .questRejected:
-            // Quest lifecycle banners concern the viewer's own quest surface;
+        case .questAssigned, .questCompleted, .questRejected, .choreDueReminder:
+            // Quest lifecycle plus chore-due banners concern the viewer's own quest surface;
             // the authoring peer (creator / verifier) is not the destination.
             return .quests
         case .spendingLogged:

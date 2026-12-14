@@ -71,6 +71,12 @@ struct HeroInterestMatchView: View {
         max(0, matchRateBps)
     }
 
+    /// Simple Mode hides the bucket picker: deposits fall back to Spend
+    /// so the visible spend path keeps working with no stored-bucket change.
+    private var effectiveInterestBucket: BucketKind {
+        BucketKind.advancedBucketsHidden ? .spend : interestBucket
+    }
+
     private var parsedMatchCapPennies: Int64? {
         guard let value = CurrencyFormatter.pennies(from: matchCapDollars), value > 0 else {
             return nil
@@ -83,7 +89,9 @@ struct HeroInterestMatchView: View {
             Form {
                 heroHeaderSection
                 interestSection
-                matchSection
+                if !BucketKind.advancedBucketsHidden {
+                    matchSection
+                }
             }
             .navigationTitle("Interest & Match")
             .navigationBarTitleDisplayMode(.inline)
@@ -98,7 +106,7 @@ struct HeroInterestMatchView: View {
                         // WHY snapshot: @State values cross suspension; Sendable copies ride the Task.
                         let zoneIDSnapshot = appState.resolvedFamilyZoneID(fallbackRecord: activeHero)
                         let profileSnapshot = activeHero.toProfile(zoneID: zoneIDSnapshot)
-                        let interestSnapshot = (enabled: interestEnabled, bucket: interestBucket, rateBps: currentInterestRateBps, compound: isCompound)
+                        let interestSnapshot = (enabled: interestEnabled, bucket: effectiveInterestBucket, rateBps: currentInterestRateBps, compound: isCompound)
                         let matchSnapshot = (enabled: matchEnabled, rateBps: currentMatchRateBps, cap: parsedMatchCapPennies)
                         let displayNameSnapshot = activeHero.displayName
                         // WHY MainActor view: isSaving mutates on the isolated task so Sendable captures stay race-free.
@@ -189,9 +197,11 @@ struct HeroInterestMatchView: View {
             }
 
             if interestEnabled {
-                Picker("Deposit Into", selection: $interestBucket) {
-                    ForEach(BucketKind.allCases, id: \.self) { kind in
-                        Text(kind.displayName).tag(kind)
+                if !BucketKind.advancedBucketsHidden {
+                    Picker("Deposit Into", selection: $interestBucket) {
+                        ForEach(BucketKind.allCases, id: \.self) { kind in
+                            Text(kind.displayName).tag(kind)
+                        }
                     }
                 }
 
@@ -214,7 +224,7 @@ struct HeroInterestMatchView: View {
             Text("Monthly Interest")
         } footer: {
             if interestEnabled {
-                Text("Interest is calculated and deposited automatically each month into \(hero.displayName)'s \(interestBucket.displayName) bucket.")
+                Text("Interest is calculated and deposited automatically each month into \(hero.displayName)'s \(effectiveInterestBucket.displayName) bucket.")
             }
         }
     }
