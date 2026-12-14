@@ -193,10 +193,31 @@ final class TreasuryService {
                          weekOf: Date) async throws -> WeeklyBreakdown
     {
         let (startOfWeek, weekRange) = WeekMath.range(for: weekOf, payoutDay: profile.payoutDay ?? family.payoutDay)
-        let logs = try await fetchQuestLogs(profile: profile,
-                                            weekStarting: startOfWeek,
-                                            weekEnding: weekRange.upperBound)
-        let quests = try await fetchQuestsForGold(family: family, logs: logs)
+        let fetchedLogs = try await fetchQuestLogs(profile: profile,
+                                                   weekStarting: startOfWeek,
+                                                   weekEnding: weekRange.upperBound)
+        let fetchedQuests = try await fetchQuestsForGold(family: family, logs: fetchedLogs)
+        // WHY heal: reconciliation may serve an empty snapshot while just-inserted completions sit in cache.
+        let directLogs = cacheService.fetchQuestCompletions(family: family.id.recordName)
+            .map { $0.toQuestCompletion(zoneID: family.id.zoneID) }
+            .filter { $0.weekOf >= startOfWeek && $0.weekOf < weekRange.upperBound }
+            .filter { $0.completedBy.recordID.recordName == profile.id.recordName }
+        var seenLogNames = Set(fetchedLogs.map(\.id.recordName))
+        var logs = fetchedLogs
+        for direct in directLogs where !seenLogNames.contains(direct.id.recordName) {
+            logs.append(direct)
+            seenLogNames.insert(direct.id.recordName)
+        }
+        var quests = fetchedQuests
+        let questNames = Set(quests.map(\.id.recordName))
+        let neededNames = Set(logs.map(\.quest.recordID.recordName))
+        let missingNames = neededNames.subtracting(questNames)
+        if !missingNames.isEmpty {
+            let directQuests = cacheService.fetchQuests(family: family.id.recordName)
+                .map { $0.toQuest(zoneID: family.id.zoneID) }
+                .filter { missingNames.contains($0.id.recordName) }
+            quests.append(contentsOf: directQuests)
+        }
         // WHY day count wins: stale targetCount under-counts specific-days split rewards on payout paths.
         let templatesByID = SpecificDaysHelper.templatesByID(cache: cacheService, familyName: family.id.recordName, zoneID: family.id.zoneID)
         var goldFromQuests = GoldCalculation.totalCreditPennies(for: quests, logs: logs, templatesByID: templatesByID)
@@ -551,10 +572,31 @@ final class TreasuryService {
             // Single snapshot for quest logs and gold — prevents divergence
             // between quest count and earned amount if the SwiftData cache
             // changes between separate async fetches.
-            let logs = try await fetchQuestLogs(profile: profile,
-                                                weekStarting: weekOf,
-                                                weekEnding: weekRange.upperBound)
-            let quests = try await fetchQuestsForGold(family: family, logs: logs)
+            let fetchedLogs = try await fetchQuestLogs(profile: profile,
+                                                       weekStarting: weekOf,
+                                                       weekEnding: weekRange.upperBound)
+            let fetchedQuests = try await fetchQuestsForGold(family: family, logs: fetchedLogs)
+            // WHY heal: reconciliation may serve an empty snapshot while just-inserted completions sit in cache.
+            let directLogs = cacheService.fetchQuestCompletions(family: family.id.recordName)
+                .map { $0.toQuestCompletion(zoneID: family.id.zoneID) }
+                .filter { $0.weekOf >= weekOf && $0.weekOf < weekRange.upperBound }
+                .filter { $0.completedBy.recordID.recordName == profile.id.recordName }
+            var seenLogNames = Set(fetchedLogs.map(\.id.recordName))
+            var logs = fetchedLogs
+            for direct in directLogs where !seenLogNames.contains(direct.id.recordName) {
+                logs.append(direct)
+                seenLogNames.insert(direct.id.recordName)
+            }
+            var quests = fetchedQuests
+            let questNames = Set(quests.map(\.id.recordName))
+            let neededNames = Set(logs.map(\.quest.recordID.recordName))
+            let missingNames = neededNames.subtracting(questNames)
+            if !missingNames.isEmpty {
+                let directQuests = cacheService.fetchQuests(family: family.id.recordName)
+                    .map { $0.toQuest(zoneID: family.id.zoneID) }
+                    .filter { missingNames.contains($0.id.recordName) }
+                quests.append(contentsOf: directQuests)
+            }
             // WHY day count wins: stale targetCount under-counts specific-days split rewards on payout paths.
             let templatesByID = SpecificDaysHelper.templatesByID(cache: cacheService, familyName: family.id.recordName, zoneID: family.id.zoneID)
             let questGold = GoldCalculation.totalCreditPennies(for: quests, logs: logs, templatesByID: templatesByID)

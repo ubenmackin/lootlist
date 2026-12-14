@@ -721,6 +721,9 @@ struct iCloudStatusView: View {
     // MARK: Section 6 — Debug — Schema Seed (DEBUG-only writer)
 
     #if DEBUG
+        /// WHY Dev-schema bootstrap: run the Simulator against the Dev container, tap Push Schema Seed,
+        /// verify the new fields in the CloudKit dashboard, then Deploy to Prod. Seed rows are
+        /// ephemeral and deleted on every path; Family is the existing parent and is never seeded.
         private var schemaSeedSection: some View {
             Section {
                 Button {
@@ -746,8 +749,10 @@ struct iCloudStatusView: View {
                 Text("Debug — Schema Seed")
             } footer: {
                 Text(
-                    "Pushes 12 exemplar rows to the active family zone (Family is the existing parent, not seeded), "
-                        + "then deletes the rows. Check the Dev schema in the CloudKit Console, then deploy Dev to Production."
+                    "Pushes 14 exemplar rows covering all 13 record types to the active family zone "
+                        + "(Family is the existing parent, not seeded), including advance LedgerEntry and choreDueReminder "
+                        + "NotificationPreference, then deletes the rows. Check the Dev schema in the CloudKit Console, "
+                        + "then deploy Dev to Production."
                 )
                 .font(.caption2)
             }
@@ -767,7 +772,7 @@ struct iCloudStatusView: View {
             defer { isSeedingSchema = false }
             do {
                 let pushed = try await SchemaSeedService(cloudKit: seedCloudKit).pushSchemaSeed(family: family)
-                schemaSeedResult = "Seeded \(pushed.count) types: \(pushed.map(\.recordType).sorted().joined(separator: ", ")). Rows cleaned up."
+                schemaSeedResult = "Seeded \(pushed.count) rows (incl. advance + choreDueReminder): \(pushed.map(\.recordType).sorted().joined(separator: ", ")). Rows cleaned up."
                 toastManager?.show(message: "Dev schema seed pushed.", type: .success)
             } catch {
                 schemaSeedResult = "Seed failed: \(error.localizedDescription)"
