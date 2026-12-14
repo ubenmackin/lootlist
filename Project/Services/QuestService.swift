@@ -316,6 +316,7 @@ final class QuestService {
                      approvalOverride: ApprovalMode? = nil,
                      isAllOrNothingOverride: Bool? = nil,
                      nameOverride: String? = nil,
+                     rotationNote: String? = nil,
                      weekOf: Date,
                      createdBy: Profile,
                      family: Family) async throws -> Quest
@@ -328,6 +329,7 @@ final class QuestService {
             approvalOverride: approvalOverride,
             isAllOrNothingOverride: isAllOrNothingOverride,
             nameOverride: nameOverride,
+            rotationNote: rotationNote,
             weekOf: weekOf,
             createdBy: createdBy,
             family: family

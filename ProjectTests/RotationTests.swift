@@ -12,7 +12,7 @@ import XCTest
 
 @MainActor
 final class RotationTests: XCTestCase {
-    func testRotationPicksLeastRecentHero() async throws {
+    func testRotationTogglePicksFair() async throws {
         verifyPureRotationSelections()
         try await verifyEnabledRotationCarry()
         let disabledHarness = try await verifyDisabledRotationVerbatim()

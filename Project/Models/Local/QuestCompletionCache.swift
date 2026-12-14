@@ -31,6 +31,8 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
     var xpCredited: Int?
     /// Cached copy of `QuestCompletion.note`.
     var note: String?
+    /// Cached copy of `QuestCompletion.photoAssetID`.
+    var photoAssetID: String?
     var changeTag: String?
     var encodedSystemFields: Data?
     var sourceZoneName: String?
@@ -65,6 +67,7 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
          verifiedDate: Date?,
          xpCredited: Int? = nil,
          note: String? = nil,
+         photoAssetID: String? = nil,
          changeTag: String? = nil,
          encodedSystemFields: Data? = nil,
          sourceZoneName: String? = nil,
@@ -83,6 +86,7 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
         self.verifiedDate = verifiedDate
         self.xpCredited = xpCredited
         self.note = note
+        self.photoAssetID = photoAssetID
         self.changeTag = changeTag
         self.encodedSystemFields = encodedSystemFields
         self.sourceZoneName = sourceZoneName
@@ -106,7 +110,8 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
             verifiedByRecordName: completion.verifiedBy?.recordID.recordName,
             verifiedDate: completion.verifiedDate,
             xpCredited: completion.xpCredited,
-            note: completion.note
+            note: completion.note,
+            photoAssetID: completion.photoAssetID
         )
         applySystemFields(from: completion)
     }
@@ -128,6 +133,8 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
         xpCredited = isServerSync ? (xpCredited ?? completion.xpCredited) : completion.xpCredited
         // WHY server nil keeps local note: server rows predate the note field while heroes work offline.
         note = isServerSync ? (completion.note ?? note) : completion.note
+        // WHY server nil keeps local photo key: server rows predate the photo field while heroes work offline.
+        photoAssetID = isServerSync ? (completion.photoAssetID ?? photoAssetID) : completion.photoAssetID
         applySystemFields(from: completion, isServerSync: isServerSync)
     }
 

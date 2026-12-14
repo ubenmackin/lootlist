@@ -378,6 +378,29 @@ final class NotificationService {
         try await send(.questRejected, to: hero, title: title, body: body)
     }
 
+    func sendDailyChoreNudge(
+        to hero: Profile,
+        todayCompleted: Int,
+        todayTotal: Int,
+        streak: Int,
+        goal: String? = nil
+    ) async throws {
+        let snapshot = WidgetDataBridge.snapshotForHero(
+            todayCompleted: todayCompleted,
+            todayTotal: todayTotal,
+            streak: streak,
+            goal: goal
+        )
+        // WHY best-effort widget: snapshot stays fresh even when the center throttles the banner.
+        defer { WidgetDataBridge.saveSnapshot(snapshot) }
+        try await send(
+            .choreDueReminder,
+            to: hero,
+            title: RolloverNudgeScheduler.choreDueTitle,
+            body: RolloverNudgeScheduler.choreDueBody
+        )
+    }
+
     func removePendingNotificationRequests(withIdentifier identifier: String) {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
     }

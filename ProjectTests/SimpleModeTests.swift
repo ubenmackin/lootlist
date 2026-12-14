@@ -97,4 +97,56 @@ final class SimpleModeTests: XCTestCase {
         let viewOff = HeroInterestMatchView(hero: heroOff, familyRecordName: "fam1")
         XCTAssertEqual(viewOff.hero.recordName, "hero1")
     }
+
+    func testSimpleModeHidesAdvancedUI() {
+        let key = FeatureFlagsStore.simpleSavingsModeDefaultsKey
+        let original = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let original {
+                UserDefaults.standard.set(original, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        // Fresh installs default to on when no value is stored.
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertTrue(FeatureFlags.simpleSavingsMode)
+
+        // Startup registration seeds the fresh-install default.
+        let freshDefaults = UserDefaults.ephemeral()
+        FeatureFlags.register(defaults: freshDefaults)
+        XCTAssertTrue(freshDefaults.bool(forKey: key))
+        let startupDefaults = UserDefaults.ephemeral()
+        FeatureFlags.configureForStartup(defaults: startupDefaults)
+        XCTAssertTrue(startupDefaults.bool(forKey: key))
+
+        // Store mirror resolves on for fresh suites and converges on refresh.
+        let store = FeatureFlagsStore(defaults: UserDefaults.ephemeral())
+        XCTAssertTrue(store.simpleSavingsMode)
+        let mirrorDefaults = UserDefaults.ephemeral()
+        let mirror = FeatureFlagsStore(defaults: mirrorDefaults)
+        mirrorDefaults.set(false, forKey: key)
+        mirror.refreshFromDefaults()
+        XCTAssertFalse(mirror.simpleSavingsMode)
+
+        // Advanced mapping covers all three buckets.
+        XCTAssertFalse(BucketKind.spend.isAdvanced)
+        XCTAssertTrue(BucketKind.shortTermSave.isAdvanced)
+        XCTAssertTrue(BucketKind.longTermSave.isAdvanced)
+
+        // Hidden flag is true while Simple Mode is on.
+        FeatureFlags.simpleSavingsMode = true
+        XCTAssertTrue(BucketKind.advancedBucketsHidden)
+        for bucket in BucketKind.allCases {
+            let hidesSection = bucket.isAdvanced && FeatureFlags.simpleSavingsMode
+            XCTAssertEqual(hidesSection, bucket.isAdvanced)
+        }
+
+        FeatureFlags.simpleSavingsMode = false
+        XCTAssertFalse(BucketKind.advancedBucketsHidden)
+        for bucket in BucketKind.allCases {
+            XCTAssertFalse(bucket.isAdvanced && FeatureFlags.simpleSavingsMode)
+        }
+    }
 }

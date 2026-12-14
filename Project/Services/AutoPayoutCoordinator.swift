@@ -299,6 +299,11 @@ final class AutoPayoutCoordinator {
                     heroNames: weekHeroNames
                 )
             }
+            if rotationEnabled {
+                for pair in pendingTuples {
+                    logger.info("Rotation pick template \(pair.template, privacy: .private) -> \(pair.assignee, privacy: .private)")
+                }
+            }
             guard !pendingTuples.isEmpty else { continue }
 
             // WHY fail-closed: an inactive tombstone from unassignQuest stays for display yet still blocks recreation in the same week.
@@ -415,6 +420,8 @@ final class AutoPayoutCoordinator {
                   let assignee = heroByRecordName[pair.assignee]
             else { continue }
 
+            // WHY audit-only: rotation context rides the call for display without touching payout math.
+            let rotationNote: String? = rotationEnabled ? "Rotated \(pair.template) to \(pair.assignee)" : nil
             do {
                 _ = try await questService.assignQuest(
                     template: templateCache.toQuestTemplate(zoneID: zoneID),
@@ -423,6 +430,7 @@ final class AutoPayoutCoordinator {
                     xpOverride: nil,
                     approvalOverride: nil,
                     nameOverride: nil,
+                    rotationNote: rotationNote,
                     weekOf: weekOf,
                     createdBy: currentProfile,
                     family: family

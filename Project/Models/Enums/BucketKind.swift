@@ -43,12 +43,16 @@ enum BucketKind: String, CaseIterable, Sendable {
         }
     }
 
-    /// Single owner for Simple Mode branching — views hide advanced buckets when on.
+    /// Single owner for Simple Mode branching — views apply
+    /// `BucketKind.isAdvanced && simpleSavingsMode` to hide the interest and
+    /// match sections while Simple Mode is on.
     static var advancedBucketsHidden: Bool {
         FeatureFlags.simpleSavingsMode
     }
 
-    /// Advanced save buckets hidden by Simple Mode; spend always stays visible.
+    /// Advanced save buckets hidden while Simple Mode is on; spend always stays
+    /// visible. View branching rule: `BucketKind.isAdvanced && simpleSavingsMode`
+    /// hides the interest and match sections.
     var isAdvanced: Bool {
         switch self {
         case .shortTermSave, .longTermSave: true
