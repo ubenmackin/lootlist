@@ -33,7 +33,7 @@ struct LedgerEntry: Identifiable, Equatable, Sendable {
 
     /// Free-form movement tag. Typed view available via `sourceEnum`
     /// (`LedgerSource`: manual/quest/interest/match/transfer/goal/purchase/
-    /// deposit/withdrawal, plus import-tagged entries).
+    /// deposit/withdrawal/advance, plus import-tagged entries).
     var source: String
 
     /// Typed view of `source` for exhaustive switching. Additive migration —

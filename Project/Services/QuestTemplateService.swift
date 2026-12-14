@@ -76,6 +76,7 @@ final class QuestTemplateService {
                         targetCount: Int = 1,
                         isAllOrNothing: Bool = false,
                         approvalMode: ApprovalMode = .autoApprove,
+                        effortLevel: Int = 1,
                         createdBy: Profile,
                         family: Family) async throws -> QuestTemplate
     {
@@ -108,6 +109,7 @@ final class QuestTemplateService {
             approvalMode: approvalMode,
             createdBy: CKRecord.Reference(recordID: createdBy.id, action: .none),
             family: CKRecord.Reference(recordID: family.id, action: .none),
+            effortLevel: min(max(effortLevel, 1), 3),
             id: CKRecord.ID(recordName: UUID().uuidString, zoneID: family.id.zoneID)
         )
 

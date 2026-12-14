@@ -269,6 +269,63 @@ final class HeroBoardService {
         ActiveFamilyScopeGuard.enqueueWithCorrectedOwner(syncCoordinator, id: released.id, appState: appState, logger: logger, context: "HeroBoardService.revoke")
     }
 
+    /// Parent-only: approves a staged chore swap by moving the assignee and
+    /// clearing claim fields so the quest lands on the new hero's checklist.
+    func approveSwap(questRecordName: String, newAssignee: Profile) async throws {
+        guard let acting = appState.currentProfile,
+              acting.role.isParent
+        else {
+            throw FamilyServiceError.unauthorized
+        }
+
+        let familyRecordName = newAssignee.family.recordID.recordName
+        guard let cached = cacheService.fetchQuest(recordName: questRecordName, family: familyRecordName) else {
+            throw QuestServiceError.missingRecord("Quest \(questRecordName) not found")
+        }
+        var current = cached.toQuest(zoneID: newAssignee.id.zoneID)
+        try ActiveFamilyScopeGuard.requireActiveFamilyScope(
+            familyRef: current.family,
+            zoneID: current.id.zoneID,
+            appState: appState,
+            cloudKit: cloudKit
+        )
+        guard newAssignee.isActive else {
+            throw QuestServiceError.staleData("Swap target must be active")
+        }
+        guard newAssignee.family.recordID.recordName == current.family.recordID.recordName,
+              newAssignee.family.recordID.zoneID == current.id.zoneID,
+              newAssignee.id.zoneID == current.id.zoneID
+        else {
+            throw FamilyServiceError.unauthorized
+        }
+
+        do {
+            // WHY freshest-copy: a claim that synced since this view loaded
+            // must not be clobbered by a stale assignee write.
+            if let fresh = cacheService.fetchQuest(recordName: questRecordName, family: familyRecordName) {
+                current = fresh.toQuest(zoneID: current.id.zoneID)
+                guard current.family.recordID.recordName == newAssignee.family.recordID.recordName else {
+                    throw FamilyServiceError.unauthorized
+                }
+            }
+            current.assignee = CKRecord.Reference(recordID: newAssignee.id, action: .none)
+            current.claimedByProfileRecordName = nil
+            current.claimedAt = nil
+
+            await cacheService.upsertQuest(current)
+            ActiveFamilyScopeGuard.enqueueWithCorrectedOwner(syncCoordinator, id: current.id, appState: appState, logger: logger, context: "HeroBoardService.approveSwap")
+        } catch let ckError as CKError where ckError.code == .serverRecordChanged {
+            throw BoardClaimError.lostToAnotherHero
+        } catch let serviceError as CloudKitServiceError where serviceError == .serverRecordChanged {
+            throw BoardClaimError.lostToAnotherHero
+        } catch {
+            if let ckError = error as? CKError, ckError.code == .serverRecordChanged {
+                throw BoardClaimError.lostToAnotherHero
+            }
+            throw error
+        }
+    }
+
     /// Parent-only: deletes an unclaimed board quest together with the inactive
     /// ad-hoc template minted for it by `postToBoard`. Each row rides the single
     /// invalidate-then-enqueue step so its tombstone id is captured before the

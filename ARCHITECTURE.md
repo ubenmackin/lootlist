@@ -22,7 +22,7 @@ Domain rules agents must not misinterpret:
   - CSV imports: `import-{rowContentHash}` (re-import idempotent)
 - Buckets are exactly three (`BucketKind`): spend, shortTermSave, longTermSave. A child's split percentages apply to FUTURE payouts/deposits only — never retroactively rebalance.
 - Goals fill FIFO within their bucket: oldest incomplete non-archived goal fills first; overflow cascades; surplus past all goals sits unallocated in the bucket.
-- LedgerEntry `source` allowed values are exactly the `LedgerSource` cases: `manual`, `quest`, `interest`, `match`, `transfer`, `goal`, `purchase`, `deposit`, `withdrawal`, plus import-tagged entries. Money copy always renders as real region currency via `CurrencyFormatter` — never hardcoded symbols, never "gold" copy.
+- LedgerEntry `source` allowed values are exactly the `LedgerSource` cases: `manual`, `quest`, `interest`, `match`, `transfer`, `goal`, `purchase`, `deposit`, `withdrawal`, `advance`, plus import-tagged entries. Money copy always renders as real region currency via `CurrencyFormatter` — never hardcoded symbols, never "gold" copy.
 - Trophy requirement text is computed at render time from values; stored description text may be stale on legacy records. `AchievementService.AchievementRequirement` must stay in sync with the trophy spec (quest-count tiers + "First Goal Created" + "Goal Getter").
 - Internal identifiers keep legacy `gold` prefixes (`goldReward`, `Color.gold`, …). Do not rename them. `Color.gold` is asset-catalog-backed via `Assets.xcassets/gold.colorset` (light `#D9A834` / dark `#E8C05C`) matching `DesignSystemConstants.Colors.gold = "gold"` and resolved via asset symbol synthesis / `Color("gold")`; manual `ColorExtensions` wrappers must not be reintroduced.
 - User-facing copy keeps Quest/Hero/Guild vocabulary but contains NO level/XP/rarity/gold/journey/gem/gear/mascot references while the RPG layer is hidden. `FlavorTextProvider` carries this voice.
@@ -165,6 +165,7 @@ DON'T:
 - Don't add week math, currency formatting, or rarity derivation anywhere other than WeekMath / CurrencyFormatter / QuestRarity.
 - Don't delete RPG-era models/services/data "while cleaning up" — they are intentionally retained behind the flag.
 - Don't render level/rarity/gem/gear/mascot UI while the RPG layer is flagged off.
+- Don't special-case `advance` in bucket math; it rides the generic `BucketService` counted/attribution path like other bucketed sources.
 
 ## 7. Comment Policy
 

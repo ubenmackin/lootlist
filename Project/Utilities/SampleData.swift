@@ -95,7 +95,7 @@ enum SampleData {
         let goals: [Goal]
     }
 
-    private struct TemplateSeed {
+    struct TemplateSeed {
         let name: String
         let desc: String
         /// Whole pennies.
@@ -103,6 +103,18 @@ enum SampleData {
         let xp: Int
         let sched: QuestSchedule
         let approval: ApprovalMode
+        let effort: Int
+
+        init(name: String, desc: String, gold: Int64, xp: Int, sched: QuestSchedule, approval: ApprovalMode, effort: Int = 1) {
+            self.name = name
+            self.desc = desc
+            self.gold = gold
+            self.xp = xp
+            self.sched = sched
+            self.approval = approval
+            // Clamp display-only effort to 1-3 dots so legacy values degrade safely.
+            self.effort = min(max(effort, 1), 3)
+        }
     }
 
     private struct HeroQuestsResult {
@@ -132,7 +144,7 @@ enum SampleData {
                 defaultGold: item.gold, xpReward: item.xp,
                 scheduleType: item.sched, specificDays: [],
                 isAllOrNothing: false, approvalMode: item.approval,
-                createdBy: parentRef, family: familyRef, id: tID
+                createdBy: parentRef, family: familyRef, effortLevel: item.effort, id: tID
             )
             templates.append(template)
 
@@ -206,6 +218,35 @@ enum SampleData {
         let goals = createSampleGoals()
 
         return SampleQuestData(templates: templates, quests: quests, completions: completions, goals: goals)
+    }
+
+    static func starterPack() -> [TemplateSeed] {
+        [
+            TemplateSeed(name: "Make Bed", desc: "Make bed neatly each morning", gold: 100, xp: 10, sched: .weeklyFlexible, approval: .autoApprove, effort: 1),
+            TemplateSeed(name: "Tidy Room", desc: "Tidy bedroom floor", gold: 200, xp: 20, sched: .weeklyFlexible, approval: .autoApprove, effort: 1),
+            TemplateSeed(name: "Take Out Trash", desc: "Take out the kitchen trash", gold: 250, xp: 25, sched: .weeklyFlexible, approval: .autoApprove, effort: 1),
+            TemplateSeed(name: "Do Homework", desc: "30 minutes of homework", gold: 300, xp: 30, sched: .weeklyFlexible, approval: .autoApprove, effort: 2),
+            TemplateSeed(name: "Help with Dishes", desc: "Load and unload dishwasher", gold: 350, xp: 35, sched: .weeklyFlexible, approval: .autoApprove, effort: 2),
+            TemplateSeed(name: "Walk the Dog", desc: "Take the dog for a walk around the block", gold: 400, xp: 40, sched: .weeklyFlexible, approval: .autoApprove, effort: 2),
+            TemplateSeed(
+                name: "Vacuum Living Room",
+                desc: "Vacuum the living room carpet and corners",
+                gold: 500,
+                xp: 50,
+                sched: .weeklyFlexible,
+                approval: .autoApprove,
+                effort: 3
+            ),
+            TemplateSeed(
+                name: "Mow the Lawn",
+                desc: "Mow the front lawn",
+                gold: 800,
+                xp: 80,
+                sched: .weeklyFlexible,
+                approval: .autoApprove,
+                effort: 3
+            )
+        ]
     }
 
     private struct BoardQuestSeed {

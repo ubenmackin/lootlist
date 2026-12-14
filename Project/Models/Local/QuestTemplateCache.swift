@@ -30,6 +30,8 @@ final class QuestTemplateCache: FamilyScopedCache, CacheMergeable {
     var isAllOrNothing: Bool
     var approvalMode: String
     var createdByRecordName: String
+    /// Display-only effort (1-3 dots). No payout scaling.
+    var effortLevel: Int = 1
     var changeTag: String?
     var encodedSystemFields: Data?
     var sourceZoneName: String?
@@ -62,6 +64,7 @@ final class QuestTemplateCache: FamilyScopedCache, CacheMergeable {
          isAllOrNothing: Bool,
          approvalMode: String,
          createdByRecordName: String,
+         effortLevel: Int = 1,
          changeTag: String? = nil,
          encodedSystemFields: Data? = nil,
          sourceZoneName: String? = nil,
@@ -82,6 +85,8 @@ final class QuestTemplateCache: FamilyScopedCache, CacheMergeable {
         self.isAllOrNothing = isAllOrNothing
         self.approvalMode = approvalMode
         self.createdByRecordName = createdByRecordName
+        // WHY clamp: legacy rows decode without effort, so out-of-range values degrade to 1-3 dots.
+        self.effortLevel = min(max(effortLevel, 1), 3)
         self.changeTag = changeTag
         self.encodedSystemFields = encodedSystemFields
         self.sourceZoneName = sourceZoneName
@@ -104,7 +109,8 @@ final class QuestTemplateCache: FamilyScopedCache, CacheMergeable {
             scheduleType: template.scheduleType.rawValue,
             isAllOrNothing: template.isAllOrNothing,
             approvalMode: template.approvalMode.rawValue,
-            createdByRecordName: template.createdBy.recordID.recordName
+            createdByRecordName: template.createdBy.recordID.recordName,
+            effortLevel: template.effortLevel
         )
         applySystemFields(from: template)
     }
@@ -125,6 +131,7 @@ final class QuestTemplateCache: FamilyScopedCache, CacheMergeable {
         isAllOrNothing = template.isAllOrNothing
         approvalMode = template.approvalMode.rawValue
         createdByRecordName = template.createdBy.recordID.recordName
+        effortLevel = min(max(template.effortLevel, 1), 3)
         applySystemFields(from: template, isServerSync: isServerSync)
     }
 

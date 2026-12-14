@@ -19,6 +19,8 @@ import os
 /// money copy renders only through `CurrencyFormatter`.
 @MainActor
 @Observable
+// WHY single owner: ledger I/O stays centralized so deterministic IDs and merge rules cannot drift.
+// swiftlint:disable:next type_body_length
 final class LedgerService {
     private static let staticLogger = Logger(category: "LedgerService")
     private let logger = Logger(category: "LedgerService")
@@ -845,6 +847,51 @@ final class LedgerService {
             effectiveDate: inputs.effectiveDate,
             enqueueContext: "LedgerService.withdraw"
         )
+    }
+
+    func requestAdvance(profile: Profile, family: Family, amountPennies: Int64, reason: String, date: Date = Date()) async throws -> LedgerEntry {
+        guard let acting = appState.currentProfile, acting.role.isParent else {
+            throw FamilyServiceError.unauthorized
+        }
+        try validateScopeAllowingNewHero(family: family)
+        guard (1 ... 2000).contains(amountPennies) else {
+            throw SpendingServiceError.invalidAmount
+        }
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1 ... 120).contains(trimmed.count), date <= Date().addingTimeInterval(300) else {
+            throw SpendingServiceError.invalidAmount
+        }
+        let familyName = family.id.recordName
+        let zoneID = family.id.zoneID
+        let ms = Int64(date.timeIntervalSince1970 * 1000)
+        let recordName = "advance-\(profile.id.recordName)-\(ms)"
+        // WHY replay-first: same millisecond replays converge to the stored row instead of forking a second IOU.
+        if let existing = cacheService.fetchLedgerEntry(recordName: recordName, family: familyName),
+           existing.source == "advance",
+           existing.amount == amountPennies,
+           existing.entryDescription == trimmed,
+           DeterministicRecordID.isSameMillisecond(existing.date, date)
+        {
+            return existing.toLedgerEntry(zoneID: zoneID)
+        }
+        // WHY single IOU: an open advance blocks a second mint so debt never stacks.
+        let open = cacheService.fetchLedgerEntries(profileRecordName: profile.id.recordName, family: familyName)
+            .filter { $0.source == "advance" }
+        guard open.isEmpty else {
+            throw SpendingServiceError.duplicate
+        }
+        let entry = LedgerEntry(
+            profile: CKRecord.Reference(recordID: profile.id, action: .none),
+            amount: amountPennies,
+            description: trimmed,
+            date: date,
+            source: "advance",
+            bucketKind: BucketKind.spend.rawValue,
+            family: CKRecord.Reference(recordID: family.id, action: .none),
+            id: CKRecord.ID(recordName: recordName, zoneID: zoneID)
+        )
+        await persist(entry, context: "LedgerService.requestAdvance")
+        return entry
     }
 
     func delete(_ entry: LedgerEntry) async throws {

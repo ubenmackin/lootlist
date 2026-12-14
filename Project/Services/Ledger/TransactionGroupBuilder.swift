@@ -217,6 +217,8 @@ enum TransactionGroupBuilder {
             return "Import"
         case .goal:
             return "Goal"
+        case .advance:
+            return "Advance"
         case .none:
             // WHY visible signal: unknown sources surface raw copy so data issues never hide behind Goal.
             let fallback = first.entryDescription.trimmingCharacters(in: .whitespacesAndNewlines)

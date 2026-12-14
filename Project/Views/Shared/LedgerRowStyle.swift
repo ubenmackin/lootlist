@@ -32,6 +32,8 @@ enum LedgerRowStyle {
             (systemName: "doc", color: Color.secondary)
         case .goal:
             (systemName: "target", color: Color.secondary)
+        case .advance:
+            (systemName: "banknote", color: Color(DesignSystemConstants.Colors.pendingAmber))
         case .none:
             (systemName: "doc", color: Color.secondary)
         }

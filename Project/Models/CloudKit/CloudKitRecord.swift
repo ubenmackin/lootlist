@@ -136,7 +136,8 @@ extension QuestTemplate: CloudKitRecord {
             "approvalMode",
             "createdBy",
             "family",
-            "isActive"
+            "isActive",
+            "effortLevel"
         ]
     }
 }
