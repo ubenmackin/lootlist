@@ -191,6 +191,7 @@ extension QuestCompletionCache {
             completion.verifiedDate = verifiedDate
             completion.xpCredited = xpCredited
             completion.note = note
+            completion.photoAssetID = photoAssetID
             return completion
         }
     }

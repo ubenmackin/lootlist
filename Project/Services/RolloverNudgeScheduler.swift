@@ -38,8 +38,9 @@ nonisolated enum RolloverNudgeScheduler {
     static let choreDueIdentifier = "com.volcrypt.lootlist.choredue"
     private static let title = "New week is ready — open Loot List."
     private static let body = "Payouts plus quests rolled over. Open the app to settle the new week."
-    private static let choreDueTitle = "Chores due soon — check today's list."
-    private static let choreDueBody = "Some chores are due soon. Open Loot List to stay on track."
+    // WHY shared copy: NotificationService reuses these so the two nudge paths cannot drift.
+    static let choreDueTitle = "Chores due soon — check today's list."
+    static let choreDueBody = "Some chores are due soon. Open Loot List to stay on track."
 
     static func scheduleWeeklyRolloverNudge(payoutDay: PayoutDay, now: Date) async {
         // WHY no prompt: the nudge rides existing permission so foreground sync never interrupts.
@@ -85,7 +86,8 @@ nonisolated enum RolloverNudgeScheduler {
         hour: Int = 17,
         minute: Int = 0,
         center: any ChoreReminderCenter = LiveChoreReminderCenter(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        refreshWidget: WidgetSnapshot? = nil
     ) async {
         // WHY no prompt: the reminder rides existing permission so foreground sync never interrupts.
         let authorizationStatus = await center.authorizationStatus()
@@ -118,6 +120,11 @@ nonisolated enum RolloverNudgeScheduler {
         } catch {
             // WHY silent skip: a throttled center must not fail the foreground sync.
             logger.warning("Failed to schedule chore due reminder: \(error.localizedDescription)")
+        }
+
+        // WHY explicit refresh: the hub owns widget content, so the scheduler only writes when given a snapshot.
+        if let refreshWidget {
+            WidgetDataBridge.saveSnapshot(refreshWidget)
         }
     }
 }

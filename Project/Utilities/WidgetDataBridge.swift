@@ -109,6 +109,21 @@ public enum WidgetDataBridge {
         UserDefaults(suiteName: appGroupID) ?? .standard
     }
 
+    public static func snapshotForHero(
+        todayCompleted: Int,
+        todayTotal: Int,
+        streak: Int,
+        goal: String? = nil
+    ) -> WidgetSnapshot {
+        WidgetSnapshot(
+            todayCompletedQuests: todayCompleted,
+            todayTotalQuests: todayTotal,
+            dailyQuestStreak: streak,
+            activeGoalName: goal,
+            lastUpdated: Date()
+        )
+    }
+
     public static func loadSnapshot() -> WidgetSnapshot {
         guard let data = sharedDefaults.data(forKey: snapshotKey) else {
             return .empty

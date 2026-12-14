@@ -19,6 +19,11 @@ struct LootListApp: App {
 
     @State private var dependencies = AppDependencies()
 
+    init() {
+        // WHY: seed flag defaults before any view or store reads them on a fresh install.
+        FeatureFlags.configureForStartup()
+    }
+
     private var appState: AppState {
         dependencies.appState
     }

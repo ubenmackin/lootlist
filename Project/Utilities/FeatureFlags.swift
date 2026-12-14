@@ -45,8 +45,21 @@ enum FeatureFlags {
     }
 
     /// Seeds fresh-install defaults without overwriting stored values.
+    /// Invoked by `configureForStartup` from `LootListApp.init` and by
+    /// `FeatureFlagsStore.init` so a fresh install resolves Simple Mode on
+    /// before any view reads the flag.
     static func register(defaults: UserDefaults = .standard) {
-        defaults.register(defaults: [simpleSavingsModeKey: true])
+        defaults.register(defaults: [
+            rpgImmersiveKey: false,
+            simpleSavingsModeKey: true
+        ])
+    }
+
+    /// App-launch hook — invokes `register(defaults:)` on the shared suite so
+    /// fresh installs default Simple Mode on. Called from `LootListApp.init`.
+    /// Safe to call more than once; registration never overwrites a stored opt-out.
+    static func configureForStartup(defaults: UserDefaults = .standard) {
+        register(defaults: defaults)
     }
 }
 

@@ -59,6 +59,7 @@ final class QuestAssignmentService {
                      approvalOverride: ApprovalMode? = nil,
                      isAllOrNothingOverride: Bool? = nil,
                      nameOverride: String? = nil,
+                     rotationNote: String? = nil,
                      weekOf: Date,
                      createdBy: Profile,
                      family: Family) async throws -> Quest
@@ -108,6 +109,10 @@ final class QuestAssignmentService {
 
         await cacheService.upsertQuest(quest)
         ActiveFamilyScopeGuard.enqueueWithCorrectedOwner(syncCoordinator, id: quest.id, appState: appState, logger: logger, context: "QuestAssignmentService.assignQuest")
+        // WHY audit-only: rotation context rides the call for display without touching payout math.
+        if let rotationNote, !rotationNote.isEmpty {
+            logger.debug("Rotation note for '\(questName, privacy: .private)': \(rotationNote, privacy: .private)")
+        }
         sendAssignmentNotification(to: assignee, questName: questName)
         return quest
     }
