@@ -54,6 +54,7 @@
                 try await saveSeed(completion, zoneID: zoneID, progress: &progress)
                 try await saveSeed(makeSeedPeriod(profileRef: profileRef, familyRef: familyRef, zoneID: zoneID), zoneID: zoneID, progress: &progress)
                 try await saveSeed(makeSeedLedger(profileRef: profileRef, familyRef: familyRef, zoneID: zoneID), zoneID: zoneID, progress: &progress)
+                try await saveSeed(makeSeedLedgerAdvance(profileRef: profileRef, familyRef: familyRef, zoneID: zoneID), zoneID: zoneID, progress: &progress)
                 try await saveSeed(makeSeedGoal(profileRef: profileRef, familyRef: familyRef, zoneID: zoneID), zoneID: zoneID, progress: &progress)
                 try await saveSeed(achievement, zoneID: zoneID, progress: &progress)
                 try await saveSeed(
@@ -62,6 +63,7 @@
                     progress: &progress
                 )
                 try await saveSeed(makeSeedPreference(profileRef: profileRef, familyRef: familyRef, zoneID: zoneID), zoneID: zoneID, progress: &progress)
+                try await saveSeed(makeSeedPreferenceReminder(profileRef: profileRef, familyRef: familyRef, zoneID: zoneID), zoneID: zoneID, progress: &progress)
                 try await saveSeed(makeSeedGemLedger(profile: profile, familyRef: familyRef, zoneID: zoneID), zoneID: zoneID, progress: &progress)
                 try await saveSeed(makeSeedReward(profileRef: profileRef, completion: completion, familyRef: familyRef, zoneID: zoneID), zoneID: zoneID, progress: &progress)
             } catch {
@@ -157,6 +159,7 @@
                 createdBy: profileRef,
                 family: familyRef,
                 isActive: true,
+                effortLevel: 2,
                 id: Self.seedID("questtemplate", zoneID: zoneID)
             )
         }
@@ -190,6 +193,8 @@
                 weekOf: Date(),
                 family: familyRef,
                 xpCredited: 50,
+                note: "Seed note",
+                photoAssetID: "schemaseed-photo",
                 id: Self.seedID("questlog", zoneID: zoneID)
             )
             completion.verificationStatus = .verified
@@ -225,6 +230,19 @@
                 toBucket: BucketKind.shortTermSave.rawValue,
                 family: familyRef,
                 id: Self.seedID("ledger-transfer", zoneID: zoneID)
+            )
+        }
+
+        private func makeSeedLedgerAdvance(profileRef: CKRecord.Reference, familyRef: CKRecord.Reference, zoneID: CKRecordZone.ID) -> LedgerEntry {
+            LedgerEntry(
+                profile: profileRef,
+                amount: 500,
+                description: "Schema seed advance",
+                location: "Schema seed",
+                source: LedgerSource.advance.rawValue,
+                bucketKind: BucketKind.spend.rawValue,
+                family: familyRef,
+                id: Self.seedID("ledger-advance", zoneID: zoneID)
             )
         }
 
@@ -277,6 +295,16 @@
                 enabled: true,
                 family: familyRef,
                 id: Self.seedID("notificationpreference", zoneID: zoneID)
+            )
+        }
+
+        private func makeSeedPreferenceReminder(profileRef: CKRecord.Reference, familyRef: CKRecord.Reference, zoneID: CKRecordZone.ID) -> NotificationPreference {
+            NotificationPreference(
+                profile: profileRef,
+                eventType: .choreDueReminder,
+                enabled: true,
+                family: familyRef,
+                id: Self.seedID("notificationpreference-reminder", zoneID: zoneID)
             )
         }
 
