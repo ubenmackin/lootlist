@@ -47,6 +47,9 @@ struct QuestTemplate: Identifiable, Equatable, Hashable, Sendable {
 
     var isActive: Bool
 
+    /// Display-only effort (1-3 dots). No payout scaling.
+    var effortLevel: Int = 1
+
     init(record: CKRecord) throws {
         guard record.recordType == Self.recordType else {
             throw CKDecodingError.unexpectedRecordType(expected: Self.recordType,
@@ -88,6 +91,9 @@ struct QuestTemplate: Identifiable, Equatable, Hashable, Sendable {
         self.family = family
 
         isActive = record.bool(forKey: "isActive", default: false)
+
+        let decodedEffort: Int = record.extractOptional("effortLevel") ?? 1
+        effortLevel = min(max(decodedEffort, 1), 3)
     }
 
     func toRecord() -> CKRecord {
@@ -108,6 +114,7 @@ struct QuestTemplate: Identifiable, Equatable, Hashable, Sendable {
         record["createdBy"] = createdBy as CKRecordValue
         record["family"] = family as CKRecordValue
         record["isActive"] = isActive as CKRecordValue
+        record["effortLevel"] = effortLevel as CKRecordValue
         return record
     }
 
@@ -123,6 +130,7 @@ struct QuestTemplate: Identifiable, Equatable, Hashable, Sendable {
          createdBy: CKRecord.Reference,
          family: CKRecord.Reference,
          isActive: Bool = true,
+         effortLevel: Int = 1,
          id: CKRecord.ID = CKRecord.ID(recordName: UUID().uuidString))
     {
         self.id = id
@@ -138,5 +146,6 @@ struct QuestTemplate: Identifiable, Equatable, Hashable, Sendable {
         self.createdBy = createdBy
         self.family = family
         self.isActive = isActive
+        self.effortLevel = min(max(effortLevel, 1), 3)
     }
 }

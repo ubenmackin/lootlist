@@ -22,7 +22,7 @@ final class QuestRewardService {
     var treasuryService: TreasuryService?
     var lootDropService: LootDropService?
     let toastManager: ToastManager?
-    /// Serializes same-hero reward flows: `applyReward` is a read-modify-write of the hero's ProfileCache XP row.
+    /// Serializes same-hero plus same-quest reward flows: `applyReward` read-modify-writes the hero XP row and quest bank row.
     private let rewardLock = KeyedAsyncLock()
 
     init(
@@ -149,19 +149,16 @@ final class QuestRewardService {
             approvedCount: approvedCount,
             alreadyCredited: currentQuest.xpBanked
         )
-        if remaining > 0 {
-            return try await creditRewardAndClaim(
-                quest: quest,
-                hero: hero,
-                completion: completion,
-                currentQuest: currentQuest,
-                approvedCount: approvedCount,
-                creditedGold: creditedGold,
-                remaining: remaining
-            )
-        }
-        await stampCompletionCredit(completion, xpGain: 0)
-        return nil
+        // WHY always claim: outside snapshot can see a concurrent bank and starve distinct completions; inside recomputes additively.
+        return try await creditRewardAndClaim(
+            quest: quest,
+            hero: hero,
+            completion: completion,
+            currentQuest: currentQuest,
+            approvedCount: approvedCount,
+            creditedGold: creditedGold,
+            remaining: remaining
+        )
     }
 
     private struct RewardClaimOutcome: Sendable {
@@ -178,91 +175,129 @@ final class QuestRewardService {
         currentQuest: Quest,
         approvedCount _: Int,
         creditedGold: Int64,
-        remaining: Int
+        remaining _: Int
     ) async throws -> Int64? {
-        // WHY keyed lock: concurrent reward flows for one hero interleave the ProfileCache XP
-        // and quest-bank read-modify-writes; last-writer-wins merge silently drops one quest's credit.
+        // WHY hero plus quest: same-hero serializes Profile XP, same-quest serializes the bank row.
         let outcome = try await rewardLock.withLock(key: hero.id.recordName) {
-            let heroProfile = resolveAuthoritativeHero(hero)
-            let (totalXP, _) = xpService.calculatedXP(baseXP: remaining, profile: heroProfile)
-            let rewardID = RewardEvent.recordID(completionRecordName: completion.id.recordName, zoneID: quest.id.zoneID)
-            let rewardEvent = preparedRewardEvent(
-                quest: quest,
-                hero: hero,
-                completion: completion,
-                rewardID: rewardID,
-                totalXP: totalXP,
-                creditedGold: creditedGold
-            )
-            let baselineXP = cacheService.fetchProfile(recordName: hero.id.recordName, family: quest.family.recordID.recordName)?.xpTotal ?? hero.xp
-            let baselineBanked = currentQuest.xpBanked
-            // Atomic gate: claim must succeed before any local XP, quest bank, or stamp mutations.
-            do {
-                let claimed = try await cloudKit.claimRewardEvent(rewardEvent, in: quest.id.zoneID, using: nil)
-                if !claimed {
-                    // WHY loser drops phantom: no pending enqueue survives lost claim race.
+            try await rewardLock.withLock(key: quest.id.recordName) {
+                let heroProfile = resolveAuthoritativeHero(hero)
+                let familyName = quest.family.recordID.recordName
+                let rewardID = RewardEvent.recordID(completionRecordName: completion.id.recordName, zoneID: quest.id.zoneID)
+                // WHY idempotent replay: settled completion or existing deterministic reward must not double mint.
+                if let settled = cacheService.fetchQuestCompletion(recordName: completion.id.recordName, family: familyName),
+                   settled.xpCredited != nil
+                {
+                    let settledQuest = cacheService.fetchQuest(recordName: quest.id.recordName, family: familyName)?
+                        .toQuest(zoneID: quest.id.zoneID) ?? currentQuest
+                    let cachedGold = cacheService.fetchRewardEvent(recordName: rewardID.recordName, family: familyName)?.goldAmount ?? creditedGold
+                    return RewardClaimOutcome(earlyResult: cachedGold, heroProfile: heroProfile, baselineBanked: settledQuest.xpBanked)
+                }
+                if let existingReward = cacheService.fetchRewardEvent(recordName: rewardID.recordName, family: familyName) {
+                    let existingQuest = cacheService.fetchQuest(recordName: quest.id.recordName, family: familyName)?
+                        .toQuest(zoneID: quest.id.zoneID) ?? currentQuest
+                    return RewardClaimOutcome(earlyResult: existingReward.goldAmount, heroProfile: heroProfile, baselineBanked: existingQuest.xpBanked)
+                }
+                // WHY fresh additive: outside snapshot can see a concurrent bank; recompute inside so distinct completions each bank.
+                let freshQuestForGrant = cacheService.fetchQuest(recordName: quest.id.recordName, family: familyName)?
+                    .toQuest(zoneID: quest.id.zoneID) ?? currentQuest
+                let freshBankedForGrant = freshQuestForGrant.xpBanked
+                let priorLogs = cacheService.fetchQuestCompletions(family: familyName)
+                    .filter { $0.questRecordName == quest.id.recordName }
+                let priorApproved = priorLogs.filter(\.isApproved).count
+                let alreadyCounted = priorLogs.contains { $0.recordName == completion.id.recordName }
+                let freshApprovedCount = alreadyCounted ? max(1, priorApproved) : max(1, priorApproved + 1)
+                let perCompletion = GoldCalculation.xpCredit(for: freshQuestForGrant, approvedCount: 1)
+                let target = max(1, freshQuestForGrant.targetCount)
+                let grant: Int
+                if freshApprovedCount <= target {
+                    grant = GoldCalculation.marginalXPCredit(for: freshQuestForGrant, approvedCount: freshApprovedCount, alreadyCredited: freshBankedForGrant)
+                } else {
+                    // WHY additive over-target: distinct concurrent completions each carry full bounty.
+                    let cap = freshApprovedCount * perCompletion
+                    grant = min(perCompletion, max(0, cap - freshBankedForGrant))
+                }
+                if grant <= 0 {
+                    await stampCompletionCredit(completion, xpGain: 0)
+                    return RewardClaimOutcome(earlyResult: 0, heroProfile: heroProfile, baselineBanked: freshBankedForGrant)
+                }
+                let (totalXP, _) = xpService.calculatedXP(baseXP: grant, profile: heroProfile)
+                let rewardEvent = preparedRewardEvent(
+                    quest: quest,
+                    hero: hero,
+                    completion: completion,
+                    rewardID: rewardID,
+                    totalXP: totalXP,
+                    creditedGold: creditedGold
+                )
+                let baselineXP = cacheService.fetchProfile(recordName: hero.id.recordName, family: familyName)?.xpTotal ?? hero.xp
+                let baselineBanked = freshBankedForGrant
+                // Atomic gate: claim must succeed before any local XP, quest bank, or stamp mutations.
+                do {
+                    let claimed = try await cloudKit.claimRewardEvent(rewardEvent, in: quest.id.zoneID, using: nil)
+                    if !claimed {
+                        // WHY loser drops phantom: no pending enqueue survives lost claim race.
+                        await cacheService.removePhantomRewardEvent(recordName: rewardID.recordName, family: quest.family.recordID.recordName)
+                        syncCoordinator.dequeueSave(recordID: rewardID)
+                        syncCoordinator.dequeueSave(recordID: currentQuest.id)
+                        syncCoordinator.dequeueSave(recordID: completion.id)
+                        syncCoordinator.dequeueSave(recordID: hero.id)
+                        return RewardClaimOutcome(earlyResult: 0, heroProfile: heroProfile, baselineBanked: baselineBanked)
+                    }
+                } catch {
+                    if CKSyncConflictResolver.isTransient(error) {
+                        // Queue the phantom for later sync but defer XP/quest/stamp until claim succeeds.
+                        await cacheService.upsertRewardEvent(rewardEvent)
+                        enqueueRewardEvent(rewardEvent)
+                        toastManager?.show(message: "Reward queued — will sync when online.", type: .info)
+                        throw error
+                    }
                     await cacheService.removePhantomRewardEvent(recordName: rewardID.recordName, family: quest.family.recordID.recordName)
                     syncCoordinator.dequeueSave(recordID: rewardID)
-                    syncCoordinator.dequeueSave(recordID: currentQuest.id)
-                    syncCoordinator.dequeueSave(recordID: completion.id)
-                    syncCoordinator.dequeueSave(recordID: hero.id)
-                    return RewardClaimOutcome(earlyResult: 0, heroProfile: heroProfile, baselineBanked: baselineBanked)
+                    throw error
                 }
-            } catch {
-                if CKSyncConflictResolver.isTransient(error) {
-                    // Queue the phantom for later sync but defer XP/quest/stamp until claim succeeds.
+                // Successful claim: persist reward with server system fields when available so CKSyncEngine
+                // does not re-upload an already-saved RewardEvent with nil changeTag and trigger serverRecordChanged.
+                if let serverClaimed = cloudKit.consumeClaimedRewardEvent(for: rewardID) {
+                    await cacheService.upsertRewardEvent(serverClaimed, isServerSync: true)
+                } else {
                     await cacheService.upsertRewardEvent(rewardEvent)
                     enqueueRewardEvent(rewardEvent)
-                    toastManager?.show(message: "Reward queued — will sync when online.", type: .info)
-                    throw error
                 }
-                await cacheService.removePhantomRewardEvent(recordName: rewardID.recordName, family: quest.family.recordID.recordName)
-                syncCoordinator.dequeueSave(recordID: rewardID)
-                throw error
-            }
-            // Successful claim: persist reward with server system fields when available so CKSyncEngine
-            // does not re-upload an already-saved RewardEvent with nil changeTag and trigger serverRecordChanged.
-            if let serverClaimed = cloudKit.consumeClaimedRewardEvent(for: rewardID) {
-                await cacheService.upsertRewardEvent(serverClaimed, isServerSync: true)
-            } else {
-                await cacheService.upsertRewardEvent(rewardEvent)
-                enqueueRewardEvent(rewardEvent)
-            }
-            do {
-                try await xpService.addXP(totalXP, to: hero)
-            } catch {
-                if !CKSyncConflictResolver.isTransient(error) {
-                    await cacheService.removePhantomRewardEvent(recordName: rewardID.recordName, family: quest.family.recordID.recordName)
-                    syncCoordinator.dequeueSave(recordID: rewardID)
-                    await handleHardRollback(
-                        rewardEvent: rewardEvent,
-                        quest: quest,
-                        hero: hero,
-                        completion: completion,
-                        currentQuest: currentQuest,
-                        baselineXP: baselineXP,
-                        baselineBanked: baselineBanked
-                    )
-                    throw error
+                do {
+                    try await xpService.addXP(totalXP, to: hero)
+                } catch {
+                    if !CKSyncConflictResolver.isTransient(error) {
+                        await cacheService.removePhantomRewardEvent(recordName: rewardID.recordName, family: quest.family.recordID.recordName)
+                        syncCoordinator.dequeueSave(recordID: rewardID)
+                        await handleHardRollback(
+                            rewardEvent: rewardEvent,
+                            quest: quest,
+                            hero: hero,
+                            completion: completion,
+                            currentQuest: currentQuest,
+                            baselineXP: baselineXP,
+                            baselineBanked: baselineBanked
+                        )
+                        throw error
+                    }
                 }
+                // WHY inside locks: serialized bank read-modify-write keeps concurrent credits additive.
+                let freshQuest = cacheService.fetchQuest(recordName: currentQuest.id.recordName, family: quest.family.recordID.recordName)?
+                    .toQuest(zoneID: quest.id.zoneID) ?? currentQuest
+                let freshBanked = freshQuest.xpBanked
+                var updatedQuest = freshQuest
+                updatedQuest.xpBanked = freshBanked + grant
+                await cacheService.upsertQuest(updatedQuest)
+                ActiveFamilyScopeGuard.enqueueWithCorrectedOwner(
+                    syncCoordinator,
+                    id: updatedQuest.id,
+                    appState: appState,
+                    logger: Logger(category: "QuestRewardService"),
+                    context: "QuestRewardService.applyReward"
+                )
+                await stampCompletionCredit(completion, xpGain: grant)
+                return RewardClaimOutcome(earlyResult: nil, heroProfile: heroProfile, baselineBanked: freshBanked)
             }
-            // WHY inside lock: concurrent same-hero completions share one bank
-            // row, so the read-modify-write must serialize or one credit is lost.
-            let freshQuest = cacheService.fetchQuest(recordName: currentQuest.id.recordName, family: quest.family.recordID.recordName)?
-                .toQuest(zoneID: quest.id.zoneID) ?? currentQuest
-            let freshBanked = freshQuest.xpBanked
-            var updatedQuest = freshQuest
-            updatedQuest.xpBanked = freshBanked + remaining
-            await cacheService.upsertQuest(updatedQuest)
-            ActiveFamilyScopeGuard.enqueueWithCorrectedOwner(
-                syncCoordinator,
-                id: updatedQuest.id,
-                appState: appState,
-                logger: Logger(category: "QuestRewardService"),
-                context: "QuestRewardService.applyReward"
-            )
-            await stampCompletionCredit(completion, xpGain: remaining)
-            return RewardClaimOutcome(earlyResult: nil, heroProfile: heroProfile, baselineBanked: freshBanked)
         }
         if let earlyResult = outcome.earlyResult {
             return earlyResult

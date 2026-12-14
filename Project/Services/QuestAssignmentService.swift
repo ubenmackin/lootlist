@@ -151,6 +151,63 @@ final class QuestAssignmentService {
         return updatedQuest
     }
 
+    /// Parent-staged chore swap: stamps the requested hero move on the quest
+    /// memo without moving the assignee; `HeroBoardService.approveSwap`
+    /// completes the move.
+    func requestSwap(questRecordName: String, fromHero: Profile, toHero: Profile, family: Family) async throws {
+        guard let acting = appState.currentProfile,
+              acting.role.isParent
+        else {
+            throw FamilyServiceError.unauthorized
+        }
+        try ActiveFamilyScopeGuard.requireActiveFamilyScope(
+            family: family,
+            cloudKit: cloudKit,
+            appState: appState
+        )
+
+        guard fromHero.family.recordID.recordName == family.id.recordName,
+              toHero.family.recordID.recordName == family.id.recordName,
+              fromHero.family.recordID.zoneID == family.id.zoneID,
+              toHero.family.recordID.zoneID == family.id.zoneID,
+              fromHero.id.zoneID == family.id.zoneID,
+              toHero.id.zoneID == family.id.zoneID
+        else {
+            throw FamilyServiceError.unauthorized
+        }
+        guard fromHero.isActive, toHero.isActive else {
+            throw QuestServiceError.staleData("Swap heroes must be active")
+        }
+        guard fromHero.id.recordName != toHero.id.recordName else {
+            throw QuestServiceError.staleData("Swap heroes must differ")
+        }
+
+        guard let cached = cacheService.fetchQuest(recordName: questRecordName, family: family.id.recordName) else {
+            throw QuestServiceError.missingRecord("Quest \(questRecordName) not found")
+        }
+        var quest = cached.toQuest(zoneID: family.id.zoneID)
+        guard quest.family.recordID.recordName == family.id.recordName else {
+            throw FamilyServiceError.unauthorized
+        }
+        guard quest.assignee.recordID.recordName == fromHero.id.recordName else {
+            throw QuestServiceError.staleData("Quest is not assigned to the expected hero")
+        }
+
+        // WHY memo reuse: Quest has no dedicated swap field, so the request
+        // rides descriptionText; due dates and payout math stay untouched.
+        let marker = "Swap requested: \(fromHero.id.recordName) -> \(toHero.id.recordName)"
+        if let existing = quest.descriptionText, !existing.isEmpty {
+            if !existing.contains(marker) {
+                quest.descriptionText = existing + "\n" + marker
+            }
+        } else {
+            quest.descriptionText = marker
+        }
+
+        await cacheService.upsertQuest(quest)
+        ActiveFamilyScopeGuard.enqueueWithCorrectedOwner(syncCoordinator, id: quest.id, appState: appState, logger: logger, context: "QuestAssignmentService.requestSwap")
+    }
+
     @discardableResult
     func assignQuickQuest(name: String,
                           description: String = "",

@@ -154,6 +154,34 @@ class SpendingService {
         )
     }
 
+    func repayAdvance(profile: Profile, family: Family) async throws {
+        guard let acting = appState.currentProfile, acting.role.isParent else {
+            throw FamilyServiceError.unauthorized
+        }
+        try ActiveFamilyScopeGuard.requireActiveFamilyScope(family: family, cloudKit: cloudKit, appState: appState)
+        let familyName = family.id.recordName
+        let open = cacheService.fetchLedgerEntries(profileRecordName: profile.id.recordName, family: familyName)
+            .filter { $0.source == "advance" }
+        guard !open.isEmpty else {
+            return
+        }
+        // WHY settle: removing the IOU marks it repaid from the next payout so a new advance can be taken.
+        for entry in open {
+            await ActiveFamilyScopeGuard.deleteAndEnqueue(
+                cacheService: cacheService,
+                target: ActiveFamilyScopeGuard.ScopedDeleteTarget(recordID: CKRecord.ID(recordName: entry.recordName, zoneID: family.id.zoneID), familyRecordName: familyName),
+                type: .ledgerEntry,
+                deleteContext: .init(
+                    coordinator: syncCoordinator,
+                    appState: appState,
+                    logger: Self.staticLogger,
+                    context: "SpendingService.repayAdvance",
+                    expectedActiveZone: appState.familyZoneID
+                )
+            )
+        }
+    }
+
     func delete(_ entry: LedgerEntry) async throws {
         try await resolvedLedgerService.delete(entry)
     }

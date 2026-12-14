@@ -54,9 +54,23 @@ struct CompleteQuestIntent: AppIntent, Sendable {
             return .result(dialog: "Quest '\(targetQuestEntity.title)' was not found.")
         }
 
+        let rewardText = CurrencyFormatter.string(questModel.goldReward)
+
         do {
             _ = try await dep.questService.markComplete(quest: questModel, by: profile)
-            return .result(dialog: "Awesome work! Marked '\(targetQuestEntity.title)' as completed.")
+            let streak: Int
+            do {
+                streak = try await dep.questService.fetchStreak(for: profile)
+            } catch {
+                streak = 0
+            }
+            if streak > 1 {
+                return .result(dialog: IntentDialog(stringLiteral: "Completed '\(targetQuestEntity.title)' for \(rewardText). You're on a \(streak)-day streak!"))
+            } else if streak == 1 {
+                return .result(dialog: IntentDialog(stringLiteral: "Completed '\(targetQuestEntity.title)' for \(rewardText). You've started a 1-day streak!"))
+            } else {
+                return .result(dialog: IntentDialog(stringLiteral: "Completed '\(targetQuestEntity.title)' for \(rewardText)."))
+            }
         } catch let err as QuestServiceError {
             return .result(dialog: IntentDialog(stringLiteral: err.errorDescription ?? "Could not complete the quest."))
         } catch {

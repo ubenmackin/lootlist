@@ -19,6 +19,21 @@ struct CalendarScopeFilterView: View {
     /// family context is unavailable.
     var payoutDay: PayoutDay = .sunday
 
+    /// Week anchor for a co-located calendar strip; the filter ignores it.
+    var calendarWeek: Date?
+
+    init(
+        scope: Binding<CalendarScope>,
+        showsSublabel: Bool = true,
+        payoutDay: PayoutDay = .sunday,
+        calendarWeek: Date? = nil
+    ) {
+        self._scope = scope
+        self.showsSublabel = showsSublabel
+        self.payoutDay = payoutDay
+        self.calendarWeek = calendarWeek
+    }
+
     var body: some View {
         VStack(spacing: 4) {
             Picker("Calendar Scope", selection: $scope) {

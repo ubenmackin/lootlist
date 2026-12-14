@@ -217,6 +217,8 @@ extension QuestTemplateCache {
                 createdBy: CKRecord.Reference(recordID: CKRecord.ID(recordName: createdByRecordName, zoneID: zid), action: .none),
                 family: CKRecord.Reference(recordID: CKRecord.ID(recordName: familyRecordName, zoneID: zid), action: .none),
                 isActive: isActive,
+                // WHY clamp: cache rows written before effort existed surface as legacy default 1.
+                effortLevel: min(max(effortLevel, 1), 3),
                 id: CKRecord.ID(recordName: recordName, zoneID: zid)
             )
         }
