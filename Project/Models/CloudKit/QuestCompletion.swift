@@ -37,6 +37,9 @@ struct QuestCompletion: Identifiable, Equatable, Sendable {
     /// = not yet settled, `0` = settled but capped).
     var xpCredited: Int?
 
+    /// Optional completion note (max 280 chars, trimmed at the service boundary).
+    var note: String?
+
     var weekOf: Date
 
     var family: CKRecord.Reference
@@ -71,6 +74,7 @@ struct QuestCompletion: Identifiable, Equatable, Sendable {
         verifiedBy = record["verifiedBy"] as? CKRecord.Reference
         verifiedDate = record["verifiedDate"] as? Date
         xpCredited = record.extractOptional("xpCredited")
+        note = record.extractOptional("note")
 
         guard let weekOf = record["weekOf"] as? Date else {
             throw CKDecodingError.missingField("weekOf")
@@ -92,6 +96,7 @@ struct QuestCompletion: Identifiable, Equatable, Sendable {
         record["verifiedBy"] = verifiedBy as CKRecordValue?
         record["verifiedDate"] = verifiedDate as CKRecordValue?
         record["xpCredited"] = xpCredited as CKRecordValue?
+        record["note"] = note as CKRecordValue?
         record["weekOf"] = weekOf as CKRecordValue
         record["family"] = family as CKRecordValue
         return record
@@ -104,6 +109,7 @@ struct QuestCompletion: Identifiable, Equatable, Sendable {
          weekOf: Date,
          family: CKRecord.Reference,
          xpCredited: Int? = nil,
+         note: String? = nil,
          id: CKRecord.ID? = nil)
     {
         self.id = id ?? CKRecord.ID(recordName: UUID().uuidString, zoneID: family.recordID.zoneID)
@@ -116,6 +122,7 @@ struct QuestCompletion: Identifiable, Equatable, Sendable {
         verifiedBy = nil
         verifiedDate = nil
         self.xpCredited = xpCredited
+        self.note = note.map { String($0.prefix(280)) }
         self.weekOf = weekOf
         self.family = family
     }

@@ -338,7 +338,9 @@ struct ChildHubView: View {
         let vm = ViewLifecycle.ensure(&viewModel, factory: {
             ChildHubViewModel(
                 appState: appState,
+                // swiftformat:disable:next redundantParens
                 cacheService: (cacheService ?? appState.cacheService) as (any CacheServicing)?,
+                // swiftformat:disable:next redundantParens
                 syncCoordinator: syncCoordinator as (any SyncEnqueuing)?
             )
         })

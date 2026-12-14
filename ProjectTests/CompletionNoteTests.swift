@@ -1,0 +1,238 @@
+//
+//  CompletionNoteTests.swift
+//  LootList
+//
+//  Created by Ben Mackin on 12/13/26.
+//
+
+import CloudKit
+import Foundation
+@testable import LootList
+import XCTest
+
+@MainActor
+final class CompletionNoteTests: XCTestCase {
+    private struct Refs {
+        let quest: CKRecord.Reference
+        let hero: CKRecord.Reference
+        let family: CKRecord.Reference
+    }
+
+    private func refs(zoneID: CKRecordZone.ID) -> Refs {
+        Refs(
+            quest: CKRecord.Reference(recordID: CKRecord.ID(recordName: "quest1", zoneID: zoneID), action: .none),
+            hero: CKRecord.Reference(recordID: CKRecord.ID(recordName: "hero1", zoneID: zoneID), action: .none),
+            family: CKRecord.Reference(recordID: CKRecord.ID(recordName: "fam1", zoneID: zoneID), action: .none)
+        )
+    }
+
+    func testCompletionNoteRoundTrips() async throws {
+        try verifyNilNoteRoundTrip()
+        try verifyShortNoteRoundTrip()
+        try verifyLongNoteTrimsTo280()
+        try verifyBridgeRoundTripPreservesNote()
+        verifyServerNilPreservesLocalNote()
+        try await verifyServiceTrimsNoteTo280()
+    }
+
+    private func verifyNilNoteRoundTrip() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
+        let references = refs(zoneID: zoneID)
+        let weekOf = Date(timeIntervalSince1970: 1_749_950_000)
+
+        // Nil defaults to nil through init and record round-trip.
+        let nilNote = QuestCompletion(
+            quest: references.quest,
+            completedBy: references.hero,
+            approvalMode: .parentVerify,
+            weekOf: weekOf,
+            family: references.family,
+            note: nil,
+            id: CKRecord.ID(recordName: "log-nil", zoneID: zoneID)
+        )
+        XCTAssertNil(nilNote.note)
+        XCTAssertNil(try QuestCompletion(record: nilNote.toRecord()).note)
+    }
+
+    private func verifyShortNoteRoundTrip() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
+        let references = refs(zoneID: zoneID)
+        let weekOf = Date(timeIntervalSince1970: 1_749_950_000)
+
+        // Short text persists verbatim.
+        let short = QuestCompletion(
+            quest: references.quest,
+            completedBy: references.hero,
+            approvalMode: .parentVerify,
+            weekOf: weekOf,
+            family: references.family,
+            note: "Did dishes well",
+            id: CKRecord.ID(recordName: "log-short", zoneID: zoneID)
+        )
+        XCTAssertEqual(short.note, "Did dishes well")
+        XCTAssertEqual(try QuestCompletion(record: short.toRecord()).note, "Did dishes well")
+    }
+
+    private func verifyLongNoteTrimsTo280() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
+        let references = refs(zoneID: zoneID)
+        let weekOf = Date(timeIntervalSince1970: 1_749_950_000)
+
+        // WHY init trims: the 280-char cap lives in QuestCompletion.init, so the
+        // raw 300-char string must trim through init plus the record round-trip.
+        let long = String(repeating: "n", count: 300)
+        XCTAssertEqual(long.count, 300)
+        let capped = QuestCompletion(
+            quest: references.quest,
+            completedBy: references.hero,
+            approvalMode: .parentVerify,
+            weekOf: weekOf,
+            family: references.family,
+            note: long,
+            id: CKRecord.ID(recordName: "log-capped", zoneID: zoneID)
+        )
+        XCTAssertEqual(capped.note?.count, 280)
+        XCTAssertEqual(capped.note, String(long.prefix(280)))
+        XCTAssertEqual(try QuestCompletion(record: capped.toRecord()).note?.count, 280)
+        XCTAssertEqual(try QuestCompletion(record: capped.toRecord()).note, String(long.prefix(280)))
+    }
+
+    private func verifyBridgeRoundTripPreservesNote() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
+        let references = refs(zoneID: zoneID)
+        let weekOf = Date(timeIntervalSince1970: 1_749_950_000)
+        let short = QuestCompletion(
+            quest: references.quest,
+            completedBy: references.hero,
+            approvalMode: .parentVerify,
+            weekOf: weekOf,
+            family: references.family,
+            note: "Did dishes well",
+            id: CKRecord.ID(recordName: "log-short", zoneID: zoneID)
+        )
+        let nilNote = QuestCompletion(
+            quest: references.quest,
+            completedBy: references.hero,
+            approvalMode: .parentVerify,
+            weekOf: weekOf,
+            family: references.family,
+            note: nil,
+            id: CKRecord.ID(recordName: "log-nil", zoneID: zoneID)
+        )
+
+        // Legacy rows without the key decode to nil.
+        let legacy = CKRecord(recordType: QuestCompletion.recordType, recordID: CKRecord.ID(recordName: "legacy1", zoneID: zoneID))
+        legacy["quest"] = references.quest
+        legacy["completedBy"] = references.hero
+        legacy["completedDate"] = Date(timeIntervalSince1970: 1_750_000_000)
+        legacy["verificationStatus"] = VerificationStatus.pending.rawValue
+        legacy["weekOf"] = weekOf
+        legacy["family"] = references.family
+        XCTAssertNil(try QuestCompletion(record: legacy).note)
+
+        // Record to cache to record preserves note nil-safe.
+        let shortCache = QuestCompletionCache(from: short)
+        XCTAssertEqual(shortCache.note, "Did dishes well")
+        let shortBridged = shortCache.toQuestCompletion(zoneID: zoneID)
+        XCTAssertEqual(shortBridged.note, "Did dishes well")
+        XCTAssertEqual(try QuestCompletion(record: shortBridged.toRecord()).note, "Did dishes well")
+        let nilCache = QuestCompletionCache(from: nilNote)
+        XCTAssertNil(nilCache.note)
+        XCTAssertNil(nilCache.toQuestCompletion(zoneID: zoneID).note)
+        XCTAssertNil(try QuestCompletion(record: nilCache.toQuestCompletion(zoneID: zoneID).toRecord()).note)
+    }
+
+    private func verifyServerNilPreservesLocalNote() {
+        let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
+        let references = refs(zoneID: zoneID)
+        let weekOf = Date(timeIntervalSince1970: 1_749_950_000)
+        let short = QuestCompletion(
+            quest: references.quest,
+            completedBy: references.hero,
+            approvalMode: .parentVerify,
+            weekOf: weekOf,
+            family: references.family,
+            note: "Did dishes well",
+            id: CKRecord.ID(recordName: "log-short", zoneID: zoneID)
+        )
+
+        // WHY server rows predate the note field: a nil server note must keep local text.
+        let preserved = QuestCompletionCache(from: short)
+        var serverMissing = short
+        serverMissing.note = nil
+        preserved.update(from: serverMissing, isServerSync: true)
+        XCTAssertEqual(preserved.note, "Did dishes well")
+        let localOverwrite = QuestCompletionCache(from: short)
+        localOverwrite.update(from: serverMissing, isServerSync: false)
+        XCTAssertNil(localOverwrite.note)
+        var serverWins = short
+        serverWins.note = "Parent edit"
+        let winsCache = QuestCompletionCache(from: short)
+        winsCache.update(from: serverWins, isServerSync: true)
+        XCTAssertEqual(winsCache.note, "Parent edit")
+    }
+
+    private func verifyServiceTrimsNoteTo280() async throws {
+        let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
+        let weekOf = Date(timeIntervalSince1970: 1_749_950_000)
+
+        // Service trims 300 to 280, nil stays nil.
+        let defaults = UserDefaults.ephemeral()
+        let cacheService = try CacheService(inMemory: true, defaults: defaults)
+        let appState = AppState.testState(defaults: defaults)
+        let mock = MockCloudKitService()
+        mock.activeFamilyZoneID = zoneID
+        mock.activeIsOwner = true
+        appState.cacheService = cacheService
+        let family = ExhaustiveCacheFixtures.sharedFamily(zoneID: zoneID)
+        let hero = ExhaustiveCacheFixtures.sharedHero(zoneID: zoneID)
+        appState.family = family
+        appState.familyZoneID = zoneID
+        appState.currentProfile = hero
+        appState.isZoneOwner = true
+        cacheService.context?.insert(ProfileCache(from: hero))
+        cacheService.context?.insert(FamilyCache(from: family))
+        _ = cacheService.saveContext()
+        let xpService = XPService(cloudKit: mock, cacheService: cacheService, appState: appState)
+        let rewardService = QuestRewardService(
+            cloudKit: mock,
+            cacheService: cacheService,
+            appState: appState,
+            syncCoordinator: NoopSyncEnqueuing(),
+            xpService: xpService
+        )
+        let completionService = QuestCompletionService(
+            cloudKit: mock,
+            cacheService: cacheService,
+            appState: appState,
+            syncCoordinator: NoopSyncEnqueuing(),
+            xpService: xpService,
+            rewardService: rewardService
+        )
+        func serviceQuest(named name: String) -> Quest {
+            Quest(
+                template: CKRecord.Reference(recordID: CKRecord.ID(recordName: "tmpl-note", zoneID: zoneID), action: .none),
+                assignee: CKRecord.Reference(recordID: hero.id, action: .none),
+                goldReward: 1000,
+                xpReward: 20,
+                scheduleType: .weeklyFlexible,
+                targetCount: 1,
+                isAllOrNothing: false,
+                approvalMode: .parentVerify,
+                weekOf: weekOf,
+                createdBy: CKRecord.Reference(recordID: hero.id, action: .none),
+                family: CKRecord.Reference(recordID: family.id, action: .none),
+                name: name,
+                id: CKRecord.ID(recordName: name, zoneID: zoneID)
+            )
+        }
+        let serviceLong = String(repeating: "s", count: 300)
+        let savedLong = try await completionService.markComplete(quest: serviceQuest(named: "quest-note-long"), by: hero, note: serviceLong)
+        XCTAssertEqual(savedLong.note?.count, 280)
+        XCTAssertEqual(savedLong.note, String(serviceLong.prefix(280)))
+        let savedNil = try await completionService.markComplete(quest: serviceQuest(named: "quest-note-nil"), by: hero, note: nil)
+        XCTAssertNil(savedNil.note)
+        let savedShort = try await completionService.markComplete(quest: serviceQuest(named: "quest-note-short"), by: hero, note: "Did dishes well")
+        XCTAssertEqual(savedShort.note, "Did dishes well")
+    }
+}

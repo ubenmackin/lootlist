@@ -66,16 +66,16 @@ final class QuestCompletionService {
     // MARK: - Quest Completions & Verification
 
     @discardableResult
-    func markComplete(quest: QuestCache, by profile: Profile, at completedDate: Date = Date()) async throws -> QuestCompletion {
+    func markComplete(quest: QuestCache, by profile: Profile, at completedDate: Date = Date(), note: String? = nil) async throws -> QuestCompletion {
         guard let zoneID = appState.familyZoneID else {
             logger.warning("markComplete aborted: no active family zone")
             throw FamilyServiceError.unauthorized
         }
-        return try await markComplete(quest: quest.toQuest(zoneID: zoneID), by: profile, at: completedDate)
+        return try await markComplete(quest: quest.toQuest(zoneID: zoneID), by: profile, at: completedDate, note: note)
     }
 
     @discardableResult
-    func markComplete(quest: Quest, by profile: Profile, at completedDate: Date = Date()) async throws -> QuestCompletion {
+    func markComplete(quest: Quest, by profile: Profile, at completedDate: Date = Date(), note: String? = nil) async throws -> QuestCompletion {
         // WHY single gate: self-acting plus scope share one helper so unauthorized versus scope-violation never drifts.
         let acting: Profile
         do {
@@ -121,12 +121,15 @@ final class QuestCompletionService {
                 return activeZone
             }()
             // WHY random UUID: each tap is a distinct event; repeats collapse via inFlight + target validation while rewards stay idempotent on reward-{completionID}.
+            // WHY service trim: 280-char cap enforced before the model so overlong hero notes never reach the cache.
+            let trimmedNote: String? = note.map { String($0.prefix(280)) }
             var log = QuestCompletion(
                 quest: CKRecord.Reference(recordID: CKRecord.ID(recordName: quest.id.recordName, zoneID: resolvedZoneID), action: .none),
                 completedBy: CKRecord.Reference(recordID: CKRecord.ID(recordName: profile.id.recordName, zoneID: resolvedZoneID), action: .none),
                 approvalMode: quest.approvalMode,
                 weekOf: quest.weekOf,
                 family: CKRecord.Reference(recordID: CKRecord.ID(recordName: quest.family.recordID.recordName, zoneID: resolvedZoneID), action: .none),
+                note: trimmedNote,
                 id: CKRecord.ID(recordName: UUID().uuidString, zoneID: resolvedZoneID)
             )
             log.completedDate = completedDate

@@ -42,6 +42,7 @@ enum NotificationEventType: String, Codable, CaseIterable, Sendable {
     case trophyEarned
     case streakMilestone
     case rolloverNudge
+    case choreDueReminder
 
     var displayName: String {
         switch self {
@@ -59,6 +60,7 @@ enum NotificationEventType: String, Codable, CaseIterable, Sendable {
         case .trophyEarned: "Trophy Earned"
         case .streakMilestone: "Streak Milestone"
         case .rolloverNudge: "Weekly Rollover Reminder"
+        case .choreDueReminder: "Chore Due Soon"
         }
     }
 
@@ -76,12 +78,13 @@ enum NotificationEventType: String, Codable, CaseIterable, Sendable {
         case .trophyEarned: "trophy.fill"
         case .streakMilestone: "flame.fill"
         case .rolloverNudge: "calendar.badge.clock"
+        case .choreDueReminder: "bell.fill"
         }
     }
 
     var category: NotificationCategory {
         switch self {
-        case .questAssigned, .questCompleted, .questNeedsReview, .questRejected, .questMissed:
+        case .questAssigned, .questCompleted, .questNeedsReview, .questRejected, .questMissed, .choreDueReminder:
             .quests
         case .levelUp, .trophyEarned, .streakMilestone:
             .rewards
@@ -94,14 +97,14 @@ enum NotificationEventType: String, Codable, CaseIterable, Sendable {
         switch self {
         case .questNeedsReview, .levelUp, .goldEarned, .spendingLogged, .spendDailyDigest, .trophyEarned, .streakMilestone, .rolloverNudge:
             true
-        case .questAssigned, .questCompleted, .questRejected, .questMissed:
+        case .questAssigned, .questCompleted, .questRejected, .questMissed, .choreDueReminder:
             false
         }
     }
 
     var isRelevantForHero: Bool {
         switch self {
-        case .questAssigned, .questCompleted, .questRejected, .questMissed, .levelUp, .goldEarned, .trophyEarned, .streakMilestone:
+        case .questAssigned, .questCompleted, .questRejected, .questMissed, .levelUp, .goldEarned, .trophyEarned, .streakMilestone, .choreDueReminder:
             true
         case .questNeedsReview, .spendingLogged, .spendDailyDigest, .rolloverNudge:
             false

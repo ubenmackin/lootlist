@@ -4,7 +4,6 @@ options:
   bundleIdPrefix: com.volcrypt.lootlist
   deploymentTarget:
     iOS: "26.0"
-  createIntermediateDirectories: true
   groupSortPosition: top
 
 settings:

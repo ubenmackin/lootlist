@@ -298,7 +298,7 @@ extension TreasuryServiceTests {
     }
 
     @Test
-    func `getOrCreateAllowancePeriod throws unauthorized for non-parent mismatched profile`() async throws {
+    func `getOrCreateAllowancePeriod throws unauthorized for non-parent mismatched profile`() async {
         let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
         let cloudKit = MockCloudKitService(zoneID: zoneID)
         let appState = AppState()
@@ -346,7 +346,7 @@ extension TreasuryServiceTests {
     }
 
     @Test
-    func `updateAllowance throws unauthorized for non-parent mismatched profile`() async throws {
+    func `updateAllowance throws unauthorized for non-parent mismatched profile`() async {
         let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
         let cloudKit = MockCloudKitService(zoneID: zoneID)
         let appState = AppState()

@@ -29,6 +29,8 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
     /// idempotency marker). Synced via `update(from:)`/`toQuestCompletion(zoneID:)`
     /// so a reward-step re-run can detect an already-settled completion.
     var xpCredited: Int?
+    /// Cached copy of `QuestCompletion.note`.
+    var note: String?
     var changeTag: String?
     var encodedSystemFields: Data?
     var sourceZoneName: String?
@@ -62,6 +64,7 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
          verifiedByRecordName: String?,
          verifiedDate: Date?,
          xpCredited: Int? = nil,
+         note: String? = nil,
          changeTag: String? = nil,
          encodedSystemFields: Data? = nil,
          sourceZoneName: String? = nil,
@@ -79,6 +82,7 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
         self.verifiedByRecordName = verifiedByRecordName
         self.verifiedDate = verifiedDate
         self.xpCredited = xpCredited
+        self.note = note
         self.changeTag = changeTag
         self.encodedSystemFields = encodedSystemFields
         self.sourceZoneName = sourceZoneName
@@ -101,7 +105,8 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
             approvalMode: derivedApprovalMode.rawValue,
             verifiedByRecordName: completion.verifiedBy?.recordID.recordName,
             verifiedDate: completion.verifiedDate,
-            xpCredited: completion.xpCredited
+            xpCredited: completion.xpCredited,
+            note: completion.note
         )
         applySystemFields(from: completion)
     }
@@ -121,6 +126,8 @@ final class QuestCompletionCache: FamilyScopedCache, CacheMergeable {
         verifiedByRecordName = completion.verifiedBy?.recordID.recordName
         verifiedDate = completion.verifiedDate
         xpCredited = isServerSync ? (xpCredited ?? completion.xpCredited) : completion.xpCredited
+        // WHY server nil keeps local note: server rows predate the note field while heroes work offline.
+        note = isServerSync ? (completion.note ?? note) : completion.note
         applySystemFields(from: completion, isServerSync: isServerSync)
     }
 

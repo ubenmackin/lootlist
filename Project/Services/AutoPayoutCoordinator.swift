@@ -85,7 +85,7 @@ final class AutoPayoutCoordinator {
     /// Evaluates whether payouts or quest sweeps are due for any hero in the active family
     /// and executes them atomically. Safe to call on cold launch, scene foreground, or background refresh.
     @discardableResult
-    func processPendingPayoutsIfDue(now: Date = Date()) async -> RolloverOutcome {
+    func processPendingPayoutsIfDue(now: Date = Date(), rotationEnabled: Bool = false) async -> RolloverOutcome {
         guard let currentProfile = appState.currentProfile,
               currentProfile.role.isParent,
               let family = appState.family
@@ -143,7 +143,8 @@ final class AutoPayoutCoordinator {
                 family: family,
                 heroes: heroes,
                 currentProfile: currentProfile,
-                now: now
+                now: now,
+                rotationEnabled: rotationEnabled
             )
             carriedCount = carryResult.count
         } catch {
@@ -171,7 +172,8 @@ final class AutoPayoutCoordinator {
     func forceCarryForwardCurrentWeek(
         family: Family,
         heroes: [Profile],
-        now: Date = Date()
+        now: Date = Date(),
+        rotationEnabled: Bool = false
     ) async -> RolloverOutcome {
         guard let currentProfile = appState.currentProfile,
               currentProfile.role.isParent,
@@ -195,7 +197,8 @@ final class AutoPayoutCoordinator {
             family: family,
             heroes: heroes,
             currentProfile: currentProfile,
-            now: now
+            now: now,
+            rotationEnabled: rotationEnabled
         )
 
         if result.count > 0 {
@@ -216,7 +219,8 @@ final class AutoPayoutCoordinator {
         family: Family,
         heroes: [Profile],
         currentProfile: Profile,
-        now: Date
+        now: Date,
+        rotationEnabled: Bool = false
     ) async -> (count: Int, perAssignee: [String: Int]) {
         guard let cache = appState.cacheService else {
             logger.debug("Cache unavailable; skipping weekly quest carry-forward.")
@@ -258,7 +262,23 @@ final class AutoPayoutCoordinator {
 
             let weekHeroNames = Set(weekHeroes.map(\.id.recordName))
             let pendingTuples: [TemplateAssigneePair]
-            if previousQuests.isEmpty {
+            if rotationEnabled {
+                // WHY rotation: one quest per active template goes to the least-frequent hero so chores rotate fairly.
+                let history = rotationHistoryMap(
+                    familyRecordName: familyName,
+                    activeTemplateNames: activeTemplateNames,
+                    cache: cache
+                )
+                let eligibleHeroes = Array(weekHeroNames)
+                pendingTuples = activeTemplateNames.sorted().compactMap { template in
+                    guard let assignee = ChoreRotationService.nextAssignee(
+                        templateRecordName: template,
+                        history: history,
+                        eligibleHeroes: eligibleHeroes
+                    ) else { return nil }
+                    return TemplateAssigneePair(template: template, assignee: assignee)
+                }
+            } else if previousQuests.isEmpty {
                 // WHY fresh install: no prior-week rows, so mint from roster instead of returning zero.
                 let historyPairs = Set(
                     cache.fetchQuests(family: familyName)
@@ -294,7 +314,8 @@ final class AutoPayoutCoordinator {
                 heroByRecordName: heroByRecordName,
                 weekOf: currentWeekStart,
                 currentProfile: currentProfile,
-                family: family
+                family: family,
+                rotationEnabled: rotationEnabled
             )
 
             totalCarriedCount += result.count
@@ -330,6 +351,31 @@ final class AutoPayoutCoordinator {
         return pendingTuples
     }
 
+    /// WHY rotation history: least-frequent counts ride cached quests plus completions so rotation stays fair without extra state.
+    private func rotationHistoryMap(
+        familyRecordName: String,
+        activeTemplateNames: Set<String>,
+        cache: CacheService
+    ) -> [String: [String]] {
+        let allQuests = cache.fetchQuests(family: familyRecordName)
+        var history: [String: [String]] = [:]
+        for quest in allQuests where activeTemplateNames.contains(quest.templateRecordName) {
+            history[quest.templateRecordName, default: []].append(quest.assigneeRecordName)
+        }
+        let templateByQuestRecordName = Dictionary(
+            allQuests.map { ($0.recordName, $0.templateRecordName) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for completion in cache.fetchQuestCompletions(family: familyRecordName) {
+            if let templateName = templateByQuestRecordName[completion.questRecordName],
+               activeTemplateNames.contains(templateName)
+            {
+                history[templateName, default: []].append(completion.completerRecordName)
+            }
+        }
+        return history
+    }
+
     /// Assigns each pending `(template, assignee)` tuple for the current week, preserving template defaults
     /// via `nil` overrides.
     private func assignCarriedForwardQuests(
@@ -339,11 +385,14 @@ final class AutoPayoutCoordinator {
         heroByRecordName: [String: Profile],
         weekOf: Date,
         currentProfile: Profile,
-        family: Family
+        family: Family,
+        rotationEnabled: Bool = false
     ) async -> (count: Int, perAssignee: [String: Int]) {
         var carriedCount = 0
         var carriedPerAssignee: [String: Int] = [:]
         let zoneID = family.id.zoneID
+        // WHY additive flag: pending tuples already carry the rotated assignee when enabled.
+        let existingTemplates: Set<String> = rotationEnabled ? Set(existingPairs.map(\.template)) : []
         // Ensure executing profile scope consistently matches the target family.
         guard currentProfile.family.recordID == family.id, currentProfile.id.zoneID == zoneID else {
             logger.error("Carry-forward profile scope mismatch for family \(family.name, privacy: .private). Aborting carry-forward assignments for this group.")
@@ -355,7 +404,11 @@ final class AutoPayoutCoordinator {
         }
 
         for pair in pendingTuples {
-            if existingPairs.contains(pair) {
+            if rotationEnabled {
+                if existingTemplates.contains(pair.template) {
+                    continue
+                }
+            } else if existingPairs.contains(pair) {
                 continue
             }
             guard let templateCache = activeTemplateByRecordName[pair.template],
