@@ -64,6 +64,11 @@ extension FamilyService {
         return updated
     }
 
+    func resolvedPayoutPolicy(for family: Family?) -> PayoutPolicy {
+        // WHY Simple Mode default: advanced modes hidden when Simple Mode is on, so a missing family falls back to the Payday standard.
+        family?.payoutPolicy ?? .defaultForNewFamilies
+    }
+
     @discardableResult
     func updatePayoutDay(family: Family, day: PayoutDay) async throws -> Family {
         try Task.checkCancellation()

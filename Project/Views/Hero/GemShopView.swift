@@ -91,9 +91,9 @@ struct GemShopView: View {
     }
 
     var body: some View {
-        // Legacy RPG chrome hidden when FeatureFlags.rpgImmersive is false.
+        // Legacy RPG chrome hidden while the RPG layer is off.
         Group {
-            if !FeatureFlags.rpgImmersive {
+            if !FeatureFlags.isRpgVisible {
                 ContentUnavailableView("Gem Shop Unavailable", systemImage: "diamond.slash", description: Text("The Gem Shop is part of the RPG layer, currently hidden."))
             } else {
                 ScrollView {

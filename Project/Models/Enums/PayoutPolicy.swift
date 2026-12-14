@@ -14,17 +14,17 @@ enum PayoutPolicy: String, Codable, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .perQuest: "Pay Per Quest (Standard)"
-        case .allOrNothing: "All-or-Nothing (Strict 100%)"
-        case .realTime: "Real-Time (Instant Settlement)"
+        case .perQuest: "Payday (Standard)"
+        case .allOrNothing: "All-or-Nothing (Advanced)"
+        case .realTime: "Real-Time (Advanced)"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .perQuest: "Money is earned per quest and settled in one batched weekly payout."
-        case .allOrNothing: "Hero must complete 100% of assigned weekly quests to receive their allowance."
-        case .realTime: "Each quest completion is settled and ready for payout immediately."
+        case .perQuest: "Payday standard: money is earned per quest and settled in one batched weekly payout."
+        case .allOrNothing: "Advanced: hero must complete 100% of assigned weekly quests to receive their allowance."
+        case .realTime: "Advanced: each quest completion is settled and ready for payout immediately."
         }
     }
 
@@ -35,4 +35,15 @@ enum PayoutPolicy: String, Codable, CaseIterable, Sendable {
         case .realTime: "bolt.circle.fill"
         }
     }
+
+    /// Advanced payout modes hidden when Simple Mode is on; Payday standard always stays visible.
+    var isAdvanced: Bool {
+        switch self {
+        case .allOrNothing, .realTime: true
+        case .perQuest: false
+        }
+    }
+
+    /// Single default for new families so onboarding lands on the predictable Payday standard.
+    static var defaultForNewFamilies: PayoutPolicy { .perQuest }
 }

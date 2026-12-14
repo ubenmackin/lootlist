@@ -22,6 +22,15 @@ enum FeatureFlags {
         set { UserDefaults.standard.set(newValue, forKey: rpgImmersiveKey) }
     }
 
+    /// Single owner for RPG visibility; views read this instead of the toggle directly.
+    static var isRpgVisible: Bool { rpgImmersive }
+
+    /// Returns false while hidden, otherwise evaluates content.
+    static func gate(_ content: () -> Bool) -> Bool {
+        guard isRpgVisible else { return false }
+        return content()
+    }
+
     /// Hides the advanced save buckets while on (on for fresh installs).
     static var simpleSavingsMode: Bool {
         get {

@@ -14,8 +14,15 @@ enum QuestSchedule: String, Codable, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .specificDays: "Specific Days"
-        case .weeklyFlexible: "Flexible (Any Day)"
+        case .specificDays: "Due on days"
+        case .weeklyFlexible: "Any day this week"
+        }
+    }
+
+    var plainExplainer: String {
+        switch self {
+        case .specificDays: "Pick the days it must be done."
+        case .weeklyFlexible: "Can be done any day before the week ends."
         }
     }
 
