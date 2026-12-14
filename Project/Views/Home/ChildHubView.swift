@@ -338,8 +338,10 @@ struct ChildHubView: View {
         let vm = ViewLifecycle.ensure(&viewModel, factory: {
             ChildHubViewModel(
                 appState: appState,
-                cacheService: (cacheService ?? appState.cacheService) as any CacheServicing?,
-                syncCoordinator: syncCoordinator as any SyncEnqueuing?
+                // swiftformat:disable:next redundantParens
+                cacheService: (cacheService ?? appState.cacheService) as (any CacheServicing)?,
+                // swiftformat:disable:next redundantParens
+                syncCoordinator: syncCoordinator as (any SyncEnqueuing)?
             )
         })
         let tvm = ViewLifecycle.ensure(&treasuryViewModel, factory: {
