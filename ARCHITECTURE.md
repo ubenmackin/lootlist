@@ -26,6 +26,9 @@ Domain rules agents must not misinterpret:
 - Trophy requirement text is computed at render time from values; stored description text may be stale on legacy records. `AchievementService.AchievementRequirement` must stay in sync with the trophy spec (quest-count tiers + "First Goal Created" + "Goal Getter").
 - Internal identifiers keep legacy `gold` prefixes (`goldReward`, `Color.gold`, …). Do not rename them. `Color.gold` is asset-catalog-backed via `Assets.xcassets/gold.colorset` (light `#D9A834` / dark `#E8C05C`) matching `DesignSystemConstants.Colors.gold = "gold"` and resolved via asset symbol synthesis / `Color("gold")`; manual `ColorExtensions` wrappers must not be reintroduced.
 - User-facing copy keeps Quest/Hero/Guild vocabulary but contains NO level/XP/rarity/gold/journey/gem/gear/mascot references while the RPG layer is hidden. `FlavorTextProvider` carries this voice.
+- Payout defaults: `PayoutPolicy.defaultForNewFamilies == .perQuest` (Payday Standard: batched weekly payout). Family default (`FamilyCache.payoutPolicyEnum`) plus per-profile override (`ProfileCache.payoutPolicyEnum`) resolve via the effective-policy helper (profile override → family → `.perQuest`); `perQuest` always stays visible while `allOrNothing` / `realTime` are `isAdvanced` and hidden while Simple Mode is on.
+- Simple Mode gate: `FeatureFlags.simpleSavingsMode` defaults true on fresh installs (`register(defaults:)` + missing-key fallback; `FeatureFlagsStore` mirrors it for SwiftUI refresh). Single owners are `BucketKind.advancedBucketsHidden` / `BucketKind.isAdvanced` (short/long save) and `PayoutPolicy.isAdvanced`. View branching rule is `isAdvanced && simpleSavingsMode` hides interest/match sections and advanced payout options; spend always stays visible. Flags hide UI surfaces only — the code behind them stays compiled.
+- Effort is display-only: `QuestTemplate.effortLevel` / `QuestTemplateCache.effortLevel` is clamped 1…3 dots (`EffortDotsView`), never scales payouts. Rotation is a pure helper: `ChoreRotationService.nextAssignee(templateRecordName:history:eligibleHeroes:)` picks the least-assigned eligible hero with alphabetical deterministic tie-break; nil when empty.
 
 ## 2. Core Tech Stack & Constraints
 
@@ -111,13 +114,25 @@ Ingestion contract:
 
 **Conflicts:** serverRecordChanged → resolver applies frozen merge rules → merged result persists via single-record background batch carrying post-merge changeTag/encodedSystemFields; merged CKRecord returned for engine re-save.
 
-**Payouts & savings engine:** `AllowancePeriod.status == .paid` is the atomic double-run skip-guard every trigger checks, with one sanctioned early-supplemental exception: a paid period whose week window is still open plus newly verified quest gold (`totalEarned > settledPaid`) re-enters settlement as a supplemental settle that mints only the incremental delta (deterministic `payout-{period}[-{bucket}]` / `rt-{period}` IDs keep the re-run idempotent) instead of skipping. `realTime` policy settles each completion immediately (credits totals WITHOUT closing the period); period closure happens only in `runPayout`. Within the payout cycle, after quest rewards settle: (1) net earnings split by child's current split percentages into buckets; (2) save-bucket portions flow into that bucket's FIFO goals; (3) monthly interest applies per config (deterministic ID guard); (4) long-term goal contributions trigger parent matching (capped if configured). Expired quests deactivate on week rollover.
+**Payouts & savings engine:** `AllowancePeriod.status == .paid` is the atomic double-run skip-guard every trigger checks, with one sanctioned early-supplemental exception: a paid period whose week window is still open plus newly verified quest gold (`totalEarned > settledPaid`) re-enters settlement as a supplemental settle that mints only the incremental delta (deterministic `payout-{period}[-{bucket}]` / `rt-{period}` IDs keep the re-run idempotent) instead of skipping. `realTime` policy settles each completion immediately (credits totals WITHOUT closing the period); period closure happens only in `runPayout`. Within the payout cycle, after quest rewards settle: (1) net earnings split by child's current split percentages into buckets; (2) save-bucket portions flow into that bucket's FIFO goals; (3) monthly interest applies per config (deterministic ID guard); (4) long-term goal contributions trigger parent matching (capped if configured). Expired quests deactivate on week rollover. New families land on Payday Standard via `PayoutPolicy.defaultForNewFamilies`; `GuildPayoutDefaultsSectionView` edits the family default and `HeroSettingsView` edits the per-profile override.
+
+**Advance IOU:** `LedgerService.requestAdvance` mints at most one open `advance` ledger entry per hero (`advance-{profile}-{ms}`, spend bucket). Same-millisecond replays converge to the stored row (fail-closed dedupe via `isSameMillisecond`); a second mint while one is open throws `duplicate` so debt never stacks. Validation is 1…2000 pennies, 1…120 chars, date within +300s future tolerance. It rides the generic `BucketService` counted/attribution path like other bucketed sources.
 
 **Hero Board:** board membership is derived — a quest sits on the board iff `QuestCache.assigneeRecordName` equals the `"__heroboard__"` placeholder. A claim stamps `claimedByProfileRecordName` + `claimedAt` AND reassigns `assigneeRecordName` to the claiming hero, moving the quest off the board and onto that hero's checklist; no view or service infers board membership from claim fields alone, and parent-only claimed surfaces group by the claim stamp. First claim wins via server conflict resolution (a lost race adopts the winner's assignee via ingest, surfacing "Another hero claimed this quest"); parents may revoke by resetting `assigneeRecordName` to the placeholder and clearing both claim fields, returning the quest to the board. No due-date logic applies.
+
+**Chore swap:** parent-staged in two steps. `QuestAssignmentService.requestSwap` stamps `Swap requested: {from} -> {to}` onto `descriptionText` without moving the assignee and without touching due dates or payout math. `HeroBoardService.approveSwap` (parent-only) moves `assignee` to the new hero and clears both claim fields so the quest lands on the new checklist; it re-reads the freshest copy first and maps `serverRecordChanged` to `lostToAnotherHero`. Fair-share assignment uses `ChoreRotationService.nextAssignee` (least-count + alphabetical tie-break, pure `nonisolated` helper).
+
+**Completion proof:** `QuestCompletion.note` (280-char trim enforced at `QuestCompletionService.markComplete` and the model) plus `photoAssetID` sidecar key ride `note` / `photoAssetID` CK fields into `QuestCompletionCache.note` / `photoAssetID`. Server-nil-keeps-local merge preserves a hero's offline note/photo while server rows predate those fields. Each tap mints a random-UUID completion (distinct event; in-flight + target validation collapse repeats) while rewards stay idempotent via `reward-{completionID}`.
 
 **CSV import:** (`Project/Views/Treasury/LedgerImportView.swift` + `LedgerImportViewModel` → `LedgerImportService` deterministic `import-{rowContentHash}` flow): parse best-effort into staging rows → parent edits/assigns Purchased By → explicit confirmation creates ledger entries with deterministic `import-{rowContentHash}` IDs (re-import idempotent). Nothing touches the ledger pre-confirmation; unassigned rows block finalization rather than guessing. `LedgerImportView` observes `LedgerEntryCache` via `@Query` filtered on `recordName` prefix `import-` for instant post-import counts, and `LedgerImportViewModel.finalize()` triggers `sendPendingChanges()` post-upsert so CloudKit sync fires without waiting for a parent-list refresh. The former `Project/Views/Guild/LedgerImportView.swift` path is obsolete (duplicate removed; Treasury is canonical).
 
 **State management:** SwiftUI `@Query` + `@Observable` ViewModels; no external state libraries. Sync triggers centralized in AppLifecycleCoordinator — never ad-hoc from views.
+
+**Widget single ownership:** `WidgetDataBridge` is the single owner for the App Group snapshot (`WidgetSnapshot`: today completed/total, streaks, active goal, next quest). `ChildHubViewModel` owns content construction (today-denominator totals, FIFO top goal) and keeps `lastWidgetContent` for diff-before-encode; `saveSnapshot` skips encode + IPC when `hasSameContent` matches (ignores `lastUpdated`) and coalesces `reloadAllTimelines` on a 5s debounce with trailing edge. `RolloverNudgeScheduler` only writes when handed a snapshot (`refreshWidget`); `NotificationService` snapshot writes ride the same bridge.
+
+**Approve All single rebuild:** `FamilyDashboardView.approveAllCompletions` is single-flight (`isApprovingAll` guard coalesces double-taps), verifies the batch sequentially counting approved/failed, then calls `rebuild()` once with a single haptics + toast summary — never one rebuild per item.
+
+**Calendar is read-only filtering:** `CalendarScope` (week/month/quarter/allTime) + `CalendarScopeFilterView` filter treasury/ledger/quest-log lists only; `thisWeek` anchors on the payout day via `WeekMath`, month/quarter derive from `Calendar.iso8601UTC` intervals, sublabels and `emptyStateCopy` are display-only. Filters never mutate. Device `Calendar.current` appears only for notification fire components matching the wall clock.
 
 **Account/zone invalidation:** accountChange or family-zone change resets engines and purges that family's cache rows on the background actor.
 
@@ -132,7 +147,7 @@ Ingestion contract:
 
 **Error handling:** CloudKit calls retry with backoff [0.5s, 1.5s, 4s], max 3; failures surface as CloudKitServiceError. Sync-pass failures suppress freshness stamping rather than throwing. Ingestion drops log warnings and rely on token re-delivery.
 
-**Push & background:** silent-push subscriptions per zone/database registered at zone setup; APNs wake routes through AppDelegate → lifecycle coordinator → delta fetch. Foreground catch-up uses freshness watermarks.
+**Push & background:** silent-push subscriptions per zone/database registered at zone setup; APNs wake routes through AppDelegate → lifecycle coordinator → delta fetch. Foreground catch-up uses freshness watermarks. The daily `choreDueReminder` (`RolloverNudgeScheduler.scheduleDailyChoreReminder`, default 17:00 repeating `UNCalendarNotificationTrigger`, category `choreDueReminder`) keeps exactly one pending request via remove-before-add, rides existing permission (no prompt, authorized-only, silent skip on throttle), and respects the per-type UserDefaults preference gate (disabled removes the stale request).
 
 **Migrations:** any backfill registers a versioned MigrationStep on DataMigrationsCoordinator. Never patch records ad-hoc inside services. Incompatible SwiftData schema changes trigger automatic destructive cache reset + CKSyncEngine rehydration.
 
@@ -154,6 +169,7 @@ DO:
 - Establish active session in tests before seeding records through ingestion paths.
 - Use deterministic IDs for ALL money-movement records; verify double-run safety in tests.
 - Gate RPG-era surfaces behind `FeatureFlags.rpgImmersive`; keep them compiling.
+- Gate advanced save/interest/match and advanced payout surfaces behind `FeatureFlags.simpleSavingsMode` via the single owners (`BucketKind.advancedBucketsHidden` / `isAdvanced`, `PayoutPolicy.isAdvanced`); keep spend/Payday always visible.
 
 DON'T:
 - Don't call CKDatabase/cloudKitService methods from Views or ViewModels — add a cache-first service method instead.
@@ -166,6 +182,8 @@ DON'T:
 - Don't delete RPG-era models/services/data "while cleaning up" — they are intentionally retained behind the flag.
 - Don't render level/rarity/gem/gear/mascot UI while the RPG layer is flagged off.
 - Don't special-case `advance` in bucket math; it rides the generic `BucketService` counted/attribution path like other bucketed sources.
+- Don't scale payouts by `effortLevel`; it is display-only dots.
+- Don't write widget snapshots outside `WidgetDataBridge`, infer board membership from claim fields alone, or rebuild per item in Approve All — the batch rebuilds once.
 
 ## 7. Comment Policy
 
