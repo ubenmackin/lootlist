@@ -77,7 +77,7 @@ struct DataMigrationsCoordinatorTests {
     }
 
     @Test
-    func `questNameBackfillV1 throws error on save failure so migration is retried`() async throws {
+    func `questNameBackfillV1 throws error on save failure so migration is retried`() async {
         let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
         let cloudKit = MockCloudKitService()
         cloudKit.activeFamilyZoneID = zoneID
@@ -149,7 +149,7 @@ struct DataMigrationsCoordinatorTests {
     }
 
     @Test
-    func `heroNotificationPreferenceBackfillV1 throws when preferences query fails`() async throws {
+    func `heroNotificationPreferenceBackfillV1 throws when preferences query fails`() async {
         let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
         let cloudKit = MockCloudKitService()
         cloudKit.activeFamilyZoneID = zoneID
@@ -180,7 +180,7 @@ struct DataMigrationsCoordinatorTests {
     }
 
     @Test
-    func `allowancePeriodSeedV1 throws when periods query fails`() async throws {
+    func `allowancePeriodSeedV1 throws when periods query fails`() async {
         let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
         let cloudKit = MockCloudKitService()
         cloudKit.activeFamilyZoneID = zoneID
