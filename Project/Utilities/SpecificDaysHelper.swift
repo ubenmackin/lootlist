@@ -86,13 +86,13 @@ enum SpecificDaysHelper: Sendable {
     }
 
     static func dueText(for quest: QuestCache, templatesByID: [String: QuestTemplateCache], todayCode: String) -> String {
-        guard quest.scheduleTypeEnum == .specificDays else { return "This Week" }
+        guard quest.scheduleTypeEnum == .specificDays else { return "Any day this week" }
         return dueText(specificDays: specificDays(for: quest, templatesByID: templatesByID), todayCode: todayCode)
     }
 
     static func dueText(specificDays days: [String], todayCode: String) -> String {
         if days.isEmpty {
-            return "This Week"
+            return "Any day this week"
         }
         return dayState(orderedDays: orderedDays(days), todayCode: todayCode)
     }

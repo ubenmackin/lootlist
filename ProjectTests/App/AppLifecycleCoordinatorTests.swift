@@ -840,6 +840,10 @@ struct AppLifecycleCoordinatorTests {
         await lifecycle.performForegroundSync()
         #expect(counting.fetchCount == 1)
         // Subsequent foreground sync after idle must succeed again.
+        // WHY re-arm gate: parallel suites may broadcast session clears between
+        // passes, so re-assert bootstrap and idle before the second entry.
+        lifecycle.setHasCompletedInitialBootstrapForTests(true)
+        lifecycle.resetPhaseForTests()
         await lifecycle.performForegroundSync()
         #expect(counting.fetchCount == 2)
     }
