@@ -20,6 +20,8 @@ struct TreasuryView: View {
 
     @State private var isShowingLogSpending: Bool = false
 
+    @State private var isShowingRequestAdvance: Bool = false
+
     /// Persisted date-range scope shared by the treasury and its pushed
     /// Spending Log screen so both observe the same filter binding. Stored in
     /// `UserDefaults` via `@AppStorage` so the selection survives app relaunches.
@@ -110,6 +112,9 @@ struct TreasuryView: View {
         .navigationDestination(for: String.self, destination: spendingLogDestination)
         .sheet(isPresented: $isShowingLogSpending) {
             logSpendingSheetContent
+        }
+        .sheet(isPresented: $isShowingRequestAdvance) {
+            requestAdvanceSheetContent
         }
         .task {
             ensureViewModel()
@@ -228,6 +233,19 @@ struct TreasuryView: View {
         }
     }
 
+    private var requestAdvanceSheetContent: some View {
+        RequestAdvanceSheet(
+            spending: spending,
+            openAmount: openAdvance?.amount,
+            openDescription: openAdvance?.entryDescription
+        )
+    }
+
+    /// WHY cache-derived: the sheet mirrors the profile-scoped rows so an open IOU blocks a second mint.
+    private var openAdvance: LedgerEntryCache? {
+        cachedLedgers.first(where: { $0.source == "advance" })
+    }
+
     private func ensureViewModel() {
         ViewLifecycle.ensureAndRebuild(&viewModel, factory: {
             TreasuryViewModel(
@@ -286,7 +304,7 @@ struct TreasuryView: View {
             } else {
                 treasurySkeleton
             }
-            logSpendingButton
+            spendingActions
                 .padding(.horizontal)
         } else {
             BalanceCardView(balance: viewModel.balance,
@@ -297,7 +315,7 @@ struct TreasuryView: View {
 
             WeeklyBreakdownCard(breakdown: viewModel.weeklyBreakdown)
 
-            logSpendingButton
+            spendingActions
                 .padding(.horizontal)
         }
     }
@@ -352,6 +370,239 @@ struct TreasuryView: View {
         }
         .disabled(viewModel?.canLogManually == false)
         .accessibilityHint("Add a new entry to your Scroll of Spending")
+    }
+
+    private var spendingActions: some View {
+        VStack(spacing: 12) {
+            logSpendingButton
+            requestAdvanceButton
+        }
+    }
+
+    private var requestAdvanceButton: some View {
+        Button {
+            isShowingRequestAdvance = true
+        } label: {
+            Label("Request Advance", systemImage: "banknote.fill")
+                .font(.headline)
+                .foregroundStyle(Color(DesignSystemConstants.Colors.gold))
+                .frame(maxWidth: .infinity)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color(DesignSystemConstants.Colors.cardSurface))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color(DesignSystemConstants.Colors.gold), lineWidth: 1)
+                )
+        }
+        .disabled(viewModel?.canLogManually == false)
+        .accessibilityIdentifier("treasury.requestAdvanceButton")
+        .accessibilityHint("Request an advance against future earnings")
+    }
+}
+
+private struct RequestAdvanceSheet: View {
+    let spending: SpendingService
+    let openAmount: Int64?
+    let openDescription: String?
+
+    @Environment(AppState.self) private var appState
+    @Environment(ToastManager.self) private var toastManager: ToastManager?
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var amountText: String = ""
+    @State private var reason: String = ""
+    @FocusState private var isAmountFocused: Bool
+    @State private var isSaving: Bool = false
+
+    private static let maxAdvancePennies: Int64 = 2000
+
+    private var hasOpenAdvance: Bool { openAmount != nil }
+
+    private var parsedAmount: Int64? {
+        guard let value = CurrencyFormatter.pennies(from: amountText), value > 0 else { return nil }
+        return value
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if hasOpenAdvance {
+                    Section {
+                        HStack {
+                            Text("Open advance")
+                            Spacer()
+                            Text(CurrencyFormatter.string(openAmount ?? 0))
+                                .font(.body.weight(.semibold).monospacedDigit())
+                        }
+                        if let openDescription, !openDescription.isEmpty {
+                            Text(openDescription)
+                                .foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Text("Open Advance")
+                    } footer: {
+                        Text("Only one advance can be open at a time. Mark it repaid to request another.")
+                    }
+
+                    Section {
+                        Button {
+                            repay()
+                        } label: {
+                            if isSaving {
+                                ProgressView()
+                            } else {
+                                Label("Mark Repaid", systemImage: "checkmark.circle")
+                            }
+                        }
+                        .accessibilityIdentifier("treasury.advanceRepayButton")
+                        .disabled(isSaving)
+                    }
+                } else {
+                    Section {
+                        TextField("Bus fare", text: $reason, axis: .vertical)
+                            .lineLimit(2 ... 6)
+                            .accessibilityIdentifier("treasury.advanceReasonField")
+                    } header: {
+                        Text("Reason")
+                    } footer: {
+                        Text("Describe why the advance is needed.")
+                    }
+
+                    Section {
+                        HStack {
+                            Image(systemName: "banknote")
+                                .foregroundStyle(Color(DesignSystemConstants.Colors.gold))
+                            TextField("2.50", text: $amountText)
+                                .keyboardType(.decimalPad)
+                                .focused($isAmountFocused)
+                                .font(.body.monospacedDigit())
+                                .accessibilityIdentifier("treasury.advanceAmountField")
+                        }
+                    } header: {
+                        Text("Amount")
+                    } footer: {
+                        Text("Advances are limited to \(CurrencyFormatter.string(Self.maxAdvancePennies)) and only one can be open at a time.")
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Request Advance")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Label("Cancel", systemImage: "xmark")
+                            .labelStyle(.iconOnly)
+                    }
+                    .accessibilityLabel("Cancel")
+                    .accessibilityIdentifier("treasury.advanceCancelButton")
+                    .disabled(isSaving)
+                }
+                if !hasOpenAdvance {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button {
+                            request()
+                        } label: {
+                            if isSaving {
+                                ProgressView()
+                            } else {
+                                Label("Request Advance", systemImage: "plus")
+                                    .labelStyle(.iconOnly)
+                            }
+                        }
+                        .accessibilityLabel("Request Advance")
+                        .accessibilityIdentifier("treasury.advanceConfirmButton")
+                        .tint(Color(DesignSystemConstants.Colors.primaryGreen))
+                        .disabled(isSaving)
+                    }
+                }
+            }
+            .decimalPadDoneToolbar(isFocused: $isAmountFocused, amountText: $amountText)
+            .interactiveDismissDisabled(isSaving)
+            .toastOverlay()
+        }
+    }
+
+    private func request() {
+        let trimmedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedReason.isEmpty else {
+            toastManager?.show(message: "Please enter a reason for the advance.", type: .warning)
+            return
+        }
+        guard (1 ... 120).contains(trimmedReason.count) else {
+            toastManager?.show(message: "Keep the reason under 120 characters.", type: .warning)
+            return
+        }
+        guard let amount = parsedAmount else {
+            toastManager?.show(message: "Please enter a valid positive amount.", type: .warning)
+            return
+        }
+        guard amount <= Self.maxAdvancePennies else {
+            toastManager?.show(message: "Advances are limited to \(CurrencyFormatter.string(Self.maxAdvancePennies)).", type: .error)
+            return
+        }
+        guard let profile = appState.currentProfile, let family = appState.family else {
+            toastManager?.show(message: "No hero profile loaded.", type: .warning)
+            return
+        }
+        isSaving = true
+        // WHY snapshot: @State values cross suspension; Sendable copies ride the Task.
+        let amountSnapshot = amount
+        let reasonSnapshot = trimmedReason
+        // WHY MainActor view: toast and dismiss stay isolated so Sendable captures stay race-free.
+        Task { [spending, amountSnapshot, reasonSnapshot, profile, family, toastManager, dismiss] in
+            do {
+                _ = try await spending.resolvedLedgerService.requestAdvance(
+                    profile: profile,
+                    family: family,
+                    amountPennies: amountSnapshot,
+                    reason: reasonSnapshot,
+                    date: Date()
+                )
+                isSaving = false
+                toastManager?.show(message: "Advance recorded!", type: .success)
+                dismiss()
+            } catch let error as SpendingServiceError {
+                isSaving = false
+                switch error {
+                case .duplicate:
+                    toastManager?.show(message: "An advance is already open. Repay it before requesting another.", type: .error)
+                case .invalidAmount:
+                    toastManager?.show(message: "Advances are limited to \(CurrencyFormatter.string(Self.maxAdvancePennies)).", type: .error)
+                default:
+                    toastManager?.show(message: error.localizedDescription, type: .error)
+                }
+            } catch {
+                isSaving = false
+                toastManager?.show(message: "Could not record the advance. Please try again.", type: .error)
+            }
+        }
+    }
+
+    private func repay() {
+        guard let profile = appState.currentProfile, let family = appState.family else {
+            toastManager?.show(message: "No hero profile loaded.", type: .warning)
+            return
+        }
+        guard openAmount != nil else { return }
+        isSaving = true
+        // WHY MainActor view: toast and dismiss stay isolated so Sendable captures stay race-free.
+        Task { [spending, profile, family, toastManager, dismiss] in
+            do {
+                try await spending.repayAdvance(profile: profile, family: family)
+                isSaving = false
+                toastManager?.show(message: "Advance repaid!", type: .success)
+                dismiss()
+            } catch {
+                isSaving = false
+                toastManager?.show(message: "Could not repay the advance. Please try again.", type: .error)
+            }
+        }
     }
 }
 

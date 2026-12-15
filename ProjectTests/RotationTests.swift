@@ -12,6 +12,81 @@ import XCTest
 
 @MainActor
 final class RotationTests: XCTestCase {
+    func testRotationToggleEnablesCarry() async throws {
+        // WHY device-local toggle: mirrors GuildSettingsView fair-rotation
+        // @AppStorage default off; off carries verbatim, on picks least-recent.
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let workspaceRoot = testFileURL.deletingLastPathComponent().deletingLastPathComponent()
+        let settingsURL = workspaceRoot.appendingPathComponent("Project/Views/Guild/GuildSettingsView.swift")
+        let settingsSource = try String(contentsOf: settingsURL, encoding: .utf8)
+        XCTAssertTrue(settingsSource.contains("fairRotationSection"))
+        XCTAssertTrue(settingsSource.contains(".accessibilityIdentifier(\"guildSettings.rotationToggle\")"))
+        XCTAssertTrue(settingsSource.contains("@AppStorage(\"guildSettings.rotationToggle\")"))
+        XCTAssertTrue(settingsSource.contains("isFairRotationEnabled = false"))
+        let suiteName = "test.rotation-toggle-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let key = "guildSettings.rotationToggle"
+        defaults.removeObject(forKey: key)
+        XCTAssertFalse(defaults.bool(forKey: key))
+        let currentWeek = WeekMath.startOfWeek(for: Date(), payoutDay: .sunday)
+        let pastWeek = WeekMath.weekStart(byAddingWeeks: -1, to: currentWeek)
+        let disabled = try makeRotationHarness(heroNames: ["alice", "bob", "cara"])
+        await seedRotationTemplate(in: disabled, recordName: "tmpl-toggle-verbatim")
+        await seedRotationQuest(
+            in: disabled,
+            templateRecordName: "tmpl-toggle-verbatim",
+            assigneeRecordName: "bob",
+            weekOf: pastWeek,
+            questRecordName: "past-toggle-bob-0"
+        )
+        let offOutcome = await disabled.coordinator.forceCarryForwardCurrentWeek(
+            family: disabled.family,
+            heroes: disabled.heroes,
+            now: currentWeek,
+            rotationEnabled: defaults.bool(forKey: key)
+        )
+        XCTAssertEqual(offOutcome.carried, 1)
+        let offCurrent = disabled.cache.fetchQuests(
+            family: disabled.family.id.recordName,
+            weekInRange: WeekMath.weekRange(starting: currentWeek)
+        )
+        XCTAssertEqual(offCurrent.first?.assigneeRecordName, "bob")
+        defaults.set(true, forKey: key)
+        let enabled = try makeRotationHarness(heroNames: ["alice", "bob", "cara"])
+        await seedRotationTemplate(in: enabled, recordName: "tmpl-toggle-fair")
+        for index in 0 ..< 3 {
+            await seedRotationQuest(
+                in: enabled,
+                templateRecordName: "tmpl-toggle-fair",
+                assigneeRecordName: "alice",
+                weekOf: pastWeek,
+                questRecordName: "hist-toggle-alice-\(index)"
+            )
+        }
+        await seedRotationQuest(
+            in: enabled,
+            templateRecordName: "tmpl-toggle-fair",
+            assigneeRecordName: "bob",
+            weekOf: pastWeek,
+            questRecordName: "hist-toggle-bob-0"
+        )
+        let onOutcome = await enabled.coordinator.forceCarryForwardCurrentWeek(
+            family: enabled.family,
+            heroes: enabled.heroes,
+            now: currentWeek,
+            rotationEnabled: defaults.bool(forKey: key)
+        )
+        XCTAssertEqual(onOutcome.carried, 1)
+        let onCurrent = enabled.cache.fetchQuests(
+            family: enabled.family.id.recordName,
+            weekInRange: WeekMath.weekRange(starting: currentWeek)
+        )
+        XCTAssertEqual(onCurrent.first?.assigneeRecordName, "cara")
+        let relaunched = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        XCTAssertTrue(relaunched.bool(forKey: key))
+        defaults.removeObject(forKey: key)
+    }
+
     func testRotationTogglePicksFair() async throws {
         verifyPureRotationSelections()
         try await verifyEnabledRotationCarry()

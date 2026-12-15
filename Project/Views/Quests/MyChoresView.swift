@@ -362,6 +362,11 @@ struct MyChoresView: View {
                             Label("Hero Board", systemImage: "square.grid.2x2.fill")
                         }
                         .accessibilityIdentifier("chores.heroBoardLink")
+
+                        NavigationLink(value: "choreCalendar") {
+                            Label("Calendar", systemImage: "calendar")
+                        }
+                        .accessibilityIdentifier("chores.calendarLink")
                     }
                 }
             }
@@ -372,6 +377,8 @@ struct MyChoresView: View {
                         appState: appState,
                         familyRecordName: familyRecordName
                     )
+                } else if destination == "choreCalendar" {
+                    ChoreCalendarView(quests: weekQuests, templates: cachedTemplates, payoutDay: payoutDay)
                 }
             }
             .refreshable {

@@ -30,11 +30,29 @@ struct TemplateManagerView: View {
     @State private var isAllOrNothing: Bool = false
     @State private var approvalMode: ApprovalMode = .autoApprove
     @State private var isSaving: Bool = false
+    @State private var isSeedingStarters: Bool = false
     @FocusState private var isAmountFocused: Bool
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("Starter Pack") {
+                    Button {
+                        seedStarters()
+                    } label: {
+                        if isSeedingStarters {
+                            ProgressView()
+                        } else {
+                            Text("Add Starter Templates")
+                        }
+                    }
+                    .accessibilityIdentifier("templates.addStartersButton")
+                    .disabled(isSeedingStarters)
+                    Text("Adds 8 everyday chores. Existing names are skipped.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("Template Details") {
                     TextField("Template Name", text: $name)
                     TextField("Description", text: $descriptionText, axis: .vertical)
@@ -280,6 +298,58 @@ struct TemplateManagerView: View {
                 isSaving = false
                 logger.error("Failed to save template: \(error, privacy: .private)")
                 toastManager.show(message: "Could not save the template. Please try again.", type: .error)
+            }
+        }
+    }
+
+    static func pendingStarters(existingNames: Set<String>) -> [SampleData.TemplateSeed] {
+        SampleData.starterPack().filter {
+            !existingNames.contains($0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+    }
+
+    func seedStarters() {
+        guard !isSeedingStarters else { return }
+        let existingNames = Set(viewModel.templates.map {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        })
+        let pending = Self.pendingStarters(existingNames: existingNames)
+        guard !pending.isEmpty else {
+            toastManager.show(message: "Added 0 starter templates — already up to date.", type: .info)
+            return
+        }
+        // WHY snapshot: TemplateSeed is not Sendable; tuples ride the Task.
+        let snapshots = pending.map {
+            (name: $0.name, desc: $0.desc, gold: $0.gold, xp: $0.xp, sched: $0.sched, approval: $0.approval, effort: $0.effort)
+        }
+        isSeedingStarters = true
+        // WHY MainActor view: isSeedingStarters mutates on the isolated task so Sendable captures stay race-free.
+        Task { [viewModel, snapshots, toastManager, logger] in
+            var added = 0
+            for seed in snapshots {
+                do {
+                    try await viewModel.createTemplate(
+                        name: seed.name,
+                        description: seed.desc,
+                        defaultGold: seed.gold,
+                        xpReward: seed.xp,
+                        schedule: seed.sched,
+                        specificDays: [],
+                        targetCount: 1,
+                        isAllOrNothing: false,
+                        approvalMode: seed.approval,
+                        effort: seed.effort
+                    )
+                    added += 1
+                } catch {
+                    logger.error("Failed to seed starter template: \(error, privacy: .private)")
+                }
+            }
+            isSeedingStarters = false
+            if added == 0 {
+                toastManager.show(message: "Could not add starter templates. Please try again.", type: .error)
+            } else {
+                toastManager.show(message: "Added \(added) starter templates.", type: .success)
             }
         }
     }

@@ -39,6 +39,8 @@ struct GuildSettingsView: View {
     @State private var draftFamilyName: String = ""
     @State private var isEditingFamilyName: Bool = false
     @State private var isPayoutPolicyExpanded: Bool = false
+    @AppStorage("guildSettings.rotationToggle") private var isFairRotationEnabled = false
+    @State private var isRotationCarryBusy: Bool = false
 
     @State private var sharePresentation: CloudSharePresentation?
     @State private var heroToEdit: ProfileCache?
@@ -276,6 +278,9 @@ struct GuildSettingsView: View {
         if viewerIsGuildMaster {
             GuildPayoutDefaultsSectionView(isPayoutPolicyExpanded: $isPayoutPolicyExpanded)
         }
+        if viewerIsGuildMaster {
+            fairRotationSection
+        }
         ledgerHistorySection
         GuildDangerZoneSectionView(isSigningOut: $isSigningOut)
     }
@@ -283,6 +288,51 @@ struct GuildSettingsView: View {
     /// WHY month window rides WeekMath: history shares WeekMath UTC month derivation so paging cannot drift.
     private var effectiveHistoryFamily: String {
         familyRecordName ?? appState.family?.id.recordName ?? ""
+    }
+
+    private var fairRotationSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $isFairRotationEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Fair Rotation")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Share recurring chores evenly across heroes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("guildSettings.rotationToggle")
+            Text("When on, each weekly carry-forward automatically assigns each chore "
+                + "template to the eligible hero who has done it least recently. When off, "
+                + "chores carry forward to the same hero as last week.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                Task { await runRotationCarryForward() }
+            } label: {
+                Label("Carry forward now", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .disabled(isRotationCarryBusy)
+            .accessibilityIdentifier("guildSettings.rotationCarryForward")
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(DesignSystemConstants.Colors.cardSurface))
+        )
+        .padding(.horizontal)
+    }
+
+    @MainActor
+    private func runRotationCarryForward() async {
+        guard !isRotationCarryBusy else { return }
+        isRotationCarryBusy = true
+        defer { isRotationCarryBusy = false }
+        // WHY device-local: toggle rides UserDefaults so background weekly carry stays deterministic.
+        await lifecycleCoordinator?.autoPayoutCoordinator?.processPendingPayoutsIfDue(now: Date(), rotationEnabled: isFairRotationEnabled)
     }
 
     private var ledgerHistorySection: some View {

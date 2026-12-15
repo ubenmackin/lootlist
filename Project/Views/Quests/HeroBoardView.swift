@@ -306,6 +306,8 @@ struct HeroBoardView: View {
             Spacer()
             if pending {
                 ProgressView()
+            } else if vm.isParent {
+                swapMenu(for: row, vm: vm)
             }
         }
         .contentShape(Rectangle())
@@ -323,6 +325,108 @@ struct HeroBoardView: View {
             }
             .disabled(isSubmitting || pending)
             .accessibilityIdentifier("board.revokeAction-\(row.id)")
+        }
+    }
+
+    /// Parent-only swap entry point: request stages the move on the memo,
+    /// approve moves the assignee. Eligible heroes stay same-family active.
+    private func swapMenu(for row: HeroBoardViewModel.BoardRow, vm: HeroBoardViewModel) -> some View {
+        Menu {
+            Section("Request Swap") {
+                if eligibleSwapHeroes(for: row).isEmpty {
+                    Text("No eligible heroes")
+                } else {
+                    ForEach(eligibleSwapHeroes(for: row), id: \.recordName) { hero in
+                        Button(hero.displayName) {
+                            requestSwap(row, toHero: hero, vm: vm)
+                        }
+                    }
+                }
+            }
+            Section("Approve Swap") {
+                if eligibleSwapHeroes(for: row).isEmpty {
+                    Text("No eligible heroes")
+                } else {
+                    ForEach(eligibleSwapHeroes(for: row), id: \.recordName) { hero in
+                        Button(hero.displayName) {
+                            approveSwap(row, newAssignee: hero, vm: vm)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.left.arrow.right")
+        }
+        .accessibilityIdentifier("heroBoard.swapButton")
+        .disabled(isSubmitting)
+    }
+
+    private func eligibleSwapHeroes(for row: HeroBoardViewModel.BoardRow) -> [ProfileCache] {
+        cachedProfiles.filter {
+            $0.isActive
+                && $0.recordName != row.quest.assigneeRecordName
+                && $0.role == UserRole.hero.rawValue
+        }
+    }
+
+    private func canPerformSwap(vm: HeroBoardViewModel) -> Bool {
+        !isSubmitting && vm.isParent
+    }
+
+    private func requestSwap(_ row: HeroBoardViewModel.BoardRow, toHero toCache: ProfileCache, vm: HeroBoardViewModel) {
+        guard canPerformSwap(vm: vm) else { return }
+        guard let family = appState.family else {
+            vm.report(message: "No active family.", type: .error)
+            return
+        }
+        let zoneID = appState.resolvedFamilyZoneID()
+        guard let fromCache = cachedProfiles.first(where: { $0.recordName == row.quest.assigneeRecordName }) else {
+            vm.report(message: "Current hero is no longer available.", type: .error)
+            return
+        }
+        // WHY snapshot: @Model rows cannot cross suspension; Sendable copies ride the Task.
+        let fromHero = fromCache.toProfile(zoneID: zoneID)
+        let toHero = toCache.toProfile(zoneID: zoneID)
+        let questRecordName = row.id
+        let familySnapshot = family
+        let assignmentService = questService.assignmentService
+        isSubmitting = true
+        Task {
+            defer { isSubmitting = false }
+            do {
+                try await assignmentService.requestSwap(questRecordName: questRecordName, fromHero: fromHero, toHero: toHero, family: familySnapshot)
+                vm.report(message: "Swap requested.", type: .success)
+            } catch {
+                let fallback = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                vm.report(message: fallback, type: .error)
+            }
+        }
+    }
+
+    private func approveSwap(_ row: HeroBoardViewModel.BoardRow, newAssignee newCache: ProfileCache, vm: HeroBoardViewModel) {
+        guard canPerformSwap(vm: vm) else { return }
+        let zoneID = appState.resolvedFamilyZoneID()
+        // WHY snapshot: @Model rows cannot cross suspension; Sendable copies ride the Task.
+        let newAssignee = newCache.toProfile(zoneID: zoneID)
+        let questRecordName = row.id
+        let boardService = HeroBoardService(questService: questService)
+        isSubmitting = true
+        Task {
+            defer { isSubmitting = false }
+            do {
+                try await boardService.approveSwap(questRecordName: questRecordName, newAssignee: newAssignee)
+                vm.report(message: "Swap approved.", type: .success)
+            } catch let claimError as BoardClaimError where claimError == .lostToAnotherHero {
+                vm.report(message: "Another hero claimed this quest", type: .info)
+            } catch {
+                let fallback = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                // WHY conflict surfacing: server-wins copy matches claim-loss so the existing toast slot renders it.
+                if fallback == "Another hero claimed this quest" {
+                    vm.report(message: fallback, type: .info)
+                } else {
+                    vm.report(message: fallback, type: .error)
+                }
+            }
         }
     }
 

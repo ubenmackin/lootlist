@@ -405,13 +405,13 @@ final class QuestService {
     // MARK: - Quest Completions & Verification
 
     @discardableResult
-    func markComplete(quest: QuestCache, by profile: Profile, at completedDate: Date = Date()) async throws -> QuestCompletion {
-        try await completionService.markComplete(quest: quest, by: profile, at: completedDate)
+    func markComplete(quest: QuestCache, by profile: Profile, at completedDate: Date = Date(), note: String? = nil) async throws -> QuestCompletion {
+        try await completionService.markComplete(quest: quest, by: profile, at: completedDate, note: note.map { String($0.prefix(280)) })
     }
 
     @discardableResult
-    func markComplete(quest: Quest, by profile: Profile, at completedDate: Date = Date()) async throws -> QuestCompletion {
-        try await completionService.markComplete(quest: quest, by: profile, at: completedDate)
+    func markComplete(quest: Quest, by profile: Profile, at completedDate: Date = Date(), note: String? = nil) async throws -> QuestCompletion {
+        try await completionService.markComplete(quest: quest, by: profile, at: completedDate, note: note.map { String($0.prefix(280)) })
     }
 
     func withdrawCompletion(questLog: QuestCompletion, by profile: Profile) async throws {
