@@ -42,10 +42,15 @@ nonisolated enum RolloverNudgeScheduler {
     static let choreDueTitle = "Chores due soon — check today's list."
     static let choreDueBody = "Some chores are due soon. Open Loot List to stay on track."
 
-    static func scheduleWeeklyRolloverNudge(payoutDay: PayoutDay, now: Date) async {
+    /// WHY parent device: payout settlement is parent-owned, so the weekly nudge never fires on hero devices.
+    static func scheduleWeeklyRolloverNudge(
+        payoutDay: PayoutDay,
+        now: Date,
+        center: any ChoreReminderCenter = LiveChoreReminderCenter()
+    ) async {
         // WHY no prompt: the nudge rides existing permission so foreground sync never interrupts.
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        guard settings.authorizationStatus == .authorized else { return }
+        let authorizationStatus = await center.authorizationStatus()
+        guard authorizationStatus == .authorized else { return }
 
         // WHY current calendar: fire components must match the device wall clock, not the UTC week math.
         let fireDate = WeekMath.scheduledRolloverDate(for: now, payoutDay: payoutDay)
@@ -68,8 +73,7 @@ nonisolated enum RolloverNudgeScheduler {
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
 
         // WHY remove-before-add: rescheduling each foreground keeps exactly one pending request.
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        center.removePendingRequests(withIdentifiers: [identifier, choreDueIdentifier])
         do {
             try await center.add(request)
         } catch {
@@ -78,10 +82,12 @@ nonisolated enum RolloverNudgeScheduler {
         }
     }
 
+    /// WHY both identifiers: role changes must not leave the other role's nudge behind.
     static func cancelRolloverNudge(center: any ChoreReminderCenter = LiveChoreReminderCenter()) {
         center.removePendingRequests(withIdentifiers: [identifier, choreDueIdentifier])
     }
 
+    /// WHY hero device: daily chores belong to heroes, so the daily reminder never fires on parent devices.
     static func scheduleDailyChoreReminder(
         hour: Int = 17,
         minute: Int = 0,
@@ -94,7 +100,7 @@ nonisolated enum RolloverNudgeScheduler {
         guard authorizationStatus == .authorized else { return }
         // WHY preference gate: a disabled daily toggle must not leave a stale request behind.
         guard defaults.object(forKey: NotificationEventType.choreDueReminder.userDefaultsKey) as? Bool ?? true else {
-            center.removePendingRequests(withIdentifiers: [choreDueIdentifier])
+            center.removePendingRequests(withIdentifiers: [identifier, choreDueIdentifier])
             return
         }
 
@@ -114,7 +120,7 @@ nonisolated enum RolloverNudgeScheduler {
         let request = UNNotificationRequest(identifier: choreDueIdentifier, content: content, trigger: trigger)
 
         // WHY remove-before-add: rescheduling each foreground keeps exactly one pending request.
-        center.removePendingRequests(withIdentifiers: [choreDueIdentifier])
+        center.removePendingRequests(withIdentifiers: [identifier, choreDueIdentifier])
         do {
             try await center.add(request)
         } catch {

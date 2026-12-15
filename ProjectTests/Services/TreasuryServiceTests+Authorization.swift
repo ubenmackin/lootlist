@@ -440,9 +440,18 @@ extension TreasuryServiceTests {
             weekOf: monday,
             family: familyRef
         )
+        await cache.upsertProfile(hero)
+        await cache.upsertFamily(family)
         await cache.upsertQuest(quest)
         await cache.upsertQuestCompletions([completion])
+        // WHY mock fallback: quest stitch falls back to CloudKit when cache is not authoritative.
+        cloudKit.seedMockRecords([quest, completion])
+        cache.markCacheFreshForTests(familyRecordName: "fam1", type: .profile)
+        cache.markCacheFreshForTests(familyRecordName: "fam1", type: .family)
+        cache.markCacheFreshForTests(familyRecordName: "fam1", type: .quest)
         cache.markCacheFreshForTests(familyRecordName: "fam1", type: .questCompletion)
+        cache.markCacheFreshForTests(familyRecordName: "fam1", type: .allowancePeriod)
+        cache.markCacheFreshForTests(familyRecordName: "fam1", type: .ledgerEntry)
 
         // Hero self-settlement: the acting profile matches the target.
         appState.family = family

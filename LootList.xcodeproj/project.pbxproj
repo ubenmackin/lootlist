@@ -248,6 +248,7 @@
 		79C8EF523D7F760ACA53F0E8 /* HeroStatusCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286FC47A1B54C6C06F6524FB /* HeroStatusCard.swift */; };
 		7A7A7CE55F9F1FB79396D245 /* CacheFirstTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06E7C1B7EFEB011FEEB733AB /* CacheFirstTests.swift */; };
 		7A801FD6F0ABEDFE846FCC9E /* AppLifecycleCoordinator+Sync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56C974B29971C8948811D8FD /* AppLifecycleCoordinator+Sync.swift */; };
+		7B8139D42C1C9EFE9FF85015 /* NotificationRelevanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1375F561789B7E90C76156A /* NotificationRelevanceTests.swift */; };
 		7CE735F439CA0C764E3CCFA0 /* VerificationStatus+UI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4504DC10FC68A4EC79A6C529 /* VerificationStatus+UI.swift */; };
 		7CEDBB820DBDC83299115183 /* HeroHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D2AAE5B40F47912BEC0B6B /* HeroHomeView.swift */; };
 		7D2FBF807A8AE0F0F23DCBDA /* QuestLogViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C2BFED61930046789695A81 /* QuestLogViewModel.swift */; };
@@ -1028,6 +1029,7 @@
 		F0EB1B2B8B423B9762DF42F6 /* GemService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GemService.swift; sourceTree = "<group>"; };
 		F0FBEC41B0AE56DCBA885072 /* AchievementServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AchievementServiceTests.swift; sourceTree = "<group>"; };
 		F12E8593E9640590BE8BBFBB /* QuestCompletionService+Review.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QuestCompletionService+Review.swift"; sourceTree = "<group>"; };
+		F1375F561789B7E90C76156A /* NotificationRelevanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationRelevanceTests.swift; sourceTree = "<group>"; };
 		F15873D499621B5275204719 /* SerialMutationQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SerialMutationQueueTests.swift; sourceTree = "<group>"; };
 		F1A9A7101EBC70CA783F90FC /* ScopedIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScopedIdentityTests.swift; sourceTree = "<group>"; };
 		F2A3A5F8187EDF573AA7C593 /* JourneyZoneDecorations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyZoneDecorations.swift; sourceTree = "<group>"; };
@@ -1592,6 +1594,7 @@
 				4D1AAC2315FD1466EB3A1BA9 /* LedgerImportServiceTests.swift */,
 				BFBA39E16A8B1813AFDEF895 /* LootListTests.swift */,
 				EB804DF8FC93372AAF30F5B9 /* MatchServiceTests.swift */,
+				F1375F561789B7E90C76156A /* NotificationRelevanceTests.swift */,
 				DBBC6B2C19C41D93A1986956 /* PayoutPolicyTests.swift */,
 				1E339D70DAE55C0D2B0D6B6E /* PendingQueueTests.swift */,
 				C7D366AE8A05280A21C160E1 /* PhotoProofTests.swift */,
@@ -2545,6 +2548,7 @@
 				DFEAD6B1C37337AF65451C96 /* ManualSpendingServiceTests.swift in Sources */,
 				EF28614BEC17CBDA2E6FF11A /* MatchServiceTests.swift in Sources */,
 				B3FE31C161106ADF8225D5D9 /* MockCloudKitServiceTests.swift in Sources */,
+				7B8139D42C1C9EFE9FF85015 /* NotificationRelevanceTests.swift in Sources */,
 				0E6C4DF8B74D3ADEC3A8609A /* NotificationServiceTests.swift in Sources */,
 				063C8490BC2528CA7FFBB5D8 /* OfflineAndSyncMatrixTests.swift in Sources */,
 				2EF69CF462F9C95DAC72D6B3 /* OptimisticRollbackTests.swift in Sources */,
