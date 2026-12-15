@@ -123,6 +123,8 @@ struct QuestLogView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
 
+            weekCalendarStrip
+
             staleBanner
 
             syncFootnote
@@ -269,8 +271,23 @@ struct QuestLogView: View {
         CalendarScopeFilterView(
             // WHY: row-first payout day keeps week math cache-derived with session fallback.
             scope: $scope,
-            payoutDay: currentProfileRow?.payoutDayEnum ?? appState.family?.payoutDay ?? .sunday
+            payoutDay: currentProfileRow?.payoutDayEnum ?? appState.family?.payoutDay ?? .sunday,
+            calendarWeek: Date()
         )
+    }
+
+    @ViewBuilder
+    private var weekCalendarStrip: some View {
+        if scope == .thisWeek {
+            ChoreCalendarView(
+                quests: viewModel?.displayedQuests.map(\.quest) ?? cachedQuests,
+                templates: cachedTemplates,
+                payoutDay: currentProfileRow?.payoutDayEnum ?? appState.family?.payoutDay ?? .sunday
+            )
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+            .accessibilityIdentifier("questLog.calendarStrip")
+        }
     }
 
     /// WHY prod-safe subset: inline footnote mirrors iCloudStatusView counts without DEBUG diagnostics.

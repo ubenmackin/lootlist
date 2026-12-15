@@ -71,14 +71,17 @@ final class QuestManagerViewModel {
                         specificDays: [String],
                         targetCount: Int = 1,
                         isAllOrNothing: Bool = false,
-                        approvalMode: ApprovalMode) async throws
+                        approvalMode: ApprovalMode,
+                        effort: Int = 1) async throws
     {
         guard let parent = appState.currentProfile,
               let family = appState.family
         else {
             throw QuestServiceError.missingSession
         }
-        _ = try await questService.createTemplate(
+        // WHY clamp: display-only effort stays in 1-3 dots; legacy values degrade safely.
+        let clampedEffort = min(max(effort, 1), 3)
+        _ = try await questService.templateService.createTemplate(
             name: name,
             description: description,
             defaultGold: defaultGold,
@@ -88,6 +91,7 @@ final class QuestManagerViewModel {
             targetCount: targetCount,
             isAllOrNothing: isAllOrNothing,
             approvalMode: approvalMode,
+            effortLevel: clampedEffort,
             createdBy: parent,
             family: family
         )

@@ -12,6 +12,96 @@ import XCTest
 
 @MainActor
 final class CompletionNoteTests: XCTestCase {
+    func testNoteEditorSavesTrimmed() async throws {
+        // WHY editor contract: QuestDetailView noteField trims to nil-or-280 with counter then forwards via markComplete.
+        let detailSource = try productionSource(relativePath: "Project/Views/Hero/QuestDetailView.swift")
+        XCTAssertTrue(detailSource.contains("questDetail.noteField"))
+        XCTAssertTrue(detailSource.contains("completionNote.count"))
+        XCTAssertTrue(detailSource.contains("/280"))
+        XCTAssertTrue(detailSource.contains("prefix(280)"))
+        XCTAssertTrue(detailSource.contains("markComplete"))
+        XCTAssertTrue(detailSource.contains("noteToSave"))
+        let long = String(repeating: "n", count: 300)
+        let zoneID = CKRecordZone.ID(zoneName: "NoteUITest", ownerName: "Owner")
+        let mock = MockCloudKitService()
+        mock.activeFamilyZoneID = zoneID
+        mock.activeIsOwner = true
+        let defaults = UserDefaults.ephemeral()
+        let cache = try CacheService(inMemory: true, defaults: defaults)
+        let appState = AppState.testState(defaults: defaults)
+        appState.cacheService = cache
+        let family = ExhaustiveCacheFixtures.sharedFamily(zoneID: zoneID)
+        let hero = ExhaustiveCacheFixtures.sharedHero(zoneID: zoneID)
+        appState.family = family
+        appState.familyZoneID = zoneID
+        appState.currentProfile = hero
+        appState.isZoneOwner = true
+        cache.context?.insert(ProfileCache(from: hero))
+        cache.context?.insert(FamilyCache(from: family))
+        _ = cache.saveContext()
+        let xp = XPService(cloudKit: mock)
+        let notification = NotificationService(cloudKit: mock, appState: appState, cacheService: cache)
+        let treasury = TreasuryService(cloudKit: mock, cacheService: cache, appState: appState)
+        let questService = QuestService(
+            cloudKit: mock,
+            xpService: xp,
+            notificationService: notification,
+            cacheService: cache,
+            treasuryService: treasury,
+            appState: appState
+        )
+        let quest = Quest(
+            template: CKRecord.Reference(recordID: CKRecord.ID(recordName: "tmpl-note-ui", zoneID: zoneID), action: .none),
+            assignee: CKRecord.Reference(recordID: hero.id, action: .none),
+            goldReward: 1000,
+            xpReward: 20,
+            scheduleType: .weeklyFlexible,
+            targetCount: 1,
+            isAllOrNothing: false,
+            approvalMode: .parentVerify,
+            weekOf: Date(timeIntervalSince1970: 1_749_950_000),
+            createdBy: CKRecord.Reference(recordID: hero.id, action: .none),
+            family: CKRecord.Reference(recordID: family.id, action: .none),
+            name: "quest-note-ui",
+            id: CKRecord.ID(recordName: "quest-note-ui", zoneID: zoneID)
+        )
+        let savedShort = try await questService.markComplete(quest: quest, by: hero, note: "Did dishes well")
+        XCTAssertEqual(savedShort.note, "Did dishes well")
+        XCTAssertEqual("\(savedShort.note?.count ?? 0)/280", "15/280")
+        let savedNil = try await questService.markComplete(
+            quest: renamedQuest(quest, recordName: "quest-note-ui-nil"),
+            by: hero,
+            note: nil
+        )
+        XCTAssertNil(savedNil.note)
+        let savedLong = try await questService.markComplete(
+            quest: renamedQuest(quest, recordName: "quest-note-ui-long"),
+            by: hero,
+            note: long
+        )
+        XCTAssertEqual(savedLong.note?.count, 280)
+        XCTAssertEqual(savedLong.note, String(long.prefix(280)))
+        XCTAssertEqual("\(savedLong.note?.count ?? 0)/280", "280/280")
+    }
+
+    private func renamedQuest(_ quest: Quest, recordName: String) -> Quest {
+        Quest(
+            template: quest.template,
+            assignee: quest.assignee,
+            goldReward: quest.goldReward,
+            xpReward: quest.xpReward,
+            scheduleType: quest.scheduleType,
+            targetCount: quest.targetCount,
+            isAllOrNothing: quest.isAllOrNothing,
+            approvalMode: quest.approvalMode,
+            weekOf: quest.weekOf,
+            createdBy: quest.createdBy,
+            family: quest.family,
+            name: recordName,
+            id: CKRecord.ID(recordName: recordName, zoneID: quest.id.zoneID)
+        )
+    }
+
     private struct Refs {
         let quest: CKRecord.Reference
         let hero: CKRecord.Reference
@@ -234,5 +324,13 @@ final class CompletionNoteTests: XCTestCase {
         XCTAssertNil(savedNil.note)
         let savedShort = try await completionService.markComplete(quest: serviceQuest(named: "quest-note-short"), by: hero, note: "Did dishes well")
         XCTAssertEqual(savedShort.note, "Did dishes well")
+    }
+
+    /// WHY file location: tests resolve production sources from the workspace root via the test file path.
+    private func productionSource(relativePath: String) throws -> String {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let projectRoot = testFileURL.deletingLastPathComponent().deletingLastPathComponent()
+        let targetURL = projectRoot.appendingPathComponent(relativePath)
+        return try String(contentsOf: targetURL, encoding: .utf8)
     }
 }

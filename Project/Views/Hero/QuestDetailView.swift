@@ -24,6 +24,7 @@ struct QuestDetailView: View {
 
     @State private var isCompleting: Bool = false
     @State private var showQuestHelp: Bool = false
+    @State private var completionNote: String = ""
 
     private var template: QuestTemplateCache? {
         cachedTemplates.first(where: { $0.recordName == quest.templateRecordName })
@@ -102,6 +103,7 @@ struct QuestDetailView: View {
                 if targetCount > 1 {
                     progressCard
                 }
+                noteEditor
                 completeButton
                 if !allLogs.isEmpty {
                     logsSection
@@ -216,6 +218,36 @@ struct QuestDetailView: View {
                 Label("All completions logged!", systemImage: "checkmark.seal.fill")
                     .font(.subheadline.bold())
                     .foregroundStyle(Color(DesignSystemConstants.Colors.primaryGreen))
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(DesignSystemConstants.Colors.cardSurface))
+        )
+    }
+
+    // MARK: - Completion Note
+
+    private var noteEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Completion Note (optional)")
+                .font(.headline)
+            TextField("Add a note (optional)", text: $completionNote, axis: .vertical)
+                .lineLimit(2 ... 4)
+                .accessibilityIdentifier("questDetail.noteField")
+                .disabled(completeButtonDisabled || isCompleting)
+                .onChange(of: completionNote) { _, newValue in
+                    // WHY 280 cap: keep hero notes within the completion proof limit.
+                    if newValue.count > 280 {
+                        completionNote = String(newValue.prefix(280))
+                    }
+                }
+            HStack {
+                Spacer()
+                Text("\(completionNote.count)/280")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(16)
@@ -364,7 +396,9 @@ struct QuestDetailView: View {
         isCompleting = true
         defer { isCompleting = false }
         do {
-            _ = try await questService.markComplete(quest: quest, by: profile)
+            let trimmed = completionNote.trimmingCharacters(in: .whitespacesAndNewlines)
+            let noteToSave: String? = trimmed.isEmpty ? nil : String(trimmed.prefix(280))
+            _ = try await questService.markComplete(quest: quest, by: profile, note: noteToSave)
         } catch let questError as QuestServiceError {
             toastManager?.show(message: questError.localizedDescription, type: .error)
         } catch {
