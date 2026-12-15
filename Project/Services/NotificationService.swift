@@ -211,6 +211,8 @@ final class NotificationService {
     static let masterDefaultsKey = "masterNotificationsEnabled"
     static let clearBadgeOnLaunchDefaultsKey = "clearBadgeOnLaunch"
 
+    // WHY single gate: banners post only for the device owner when the event matches that owner's role; peers arrive via sync ingest.
+    // Gate: shouldDeliverLocally + isNotificationEnabled. Outcome: parent posts isRelevantForParent, hero posts isRelevantForHero.
     func send(_ eventType: NotificationEventType,
               to profile: Profile,
               title: String,
@@ -258,6 +260,7 @@ final class NotificationService {
         return eventType.isRelevantForHero
     }
 
+    // Gate: self-skip + shouldDeliverLocally + isNotificationEnabled. Outcome: parent posts isRelevantForParent, hero posts isRelevantForHero.
     func deliverSyncNotification(eventType: NotificationEventType,
                                  title: String,
                                  body: String,
@@ -302,6 +305,7 @@ final class NotificationService {
         }
     }
 
+    // Gate: shouldDeliverLocally(.goldEarned) + isNotificationEnabled, then send() re-gates. Outcome: shared parent/hero allowance banner.
     func sendWeeklySummary(to profile: Profile,
                            family: Family,
                            weekOf: Date) async throws
@@ -322,6 +326,7 @@ final class NotificationService {
         try await send(.goldEarned, to: profile, title: title, body: body)
     }
 
+    // Gate: shouldDeliverLocally(.questNeedsReview) + isNotificationEnabled covers the direct center.add below. Outcome: parent-only review banner.
     func sendQuestNeedsReview(questLog: QuestCompletion,
                               to parent: Profile,
                               distinct: Bool = false) async throws
@@ -365,6 +370,7 @@ final class NotificationService {
         }
     }
 
+    // Gate: shouldDeliverLocally(.questRejected) + isNotificationEnabled, then send() re-gates. Outcome: hero-only outcome banner.
     func sendQuestRejected(questLog _: QuestCompletion, to hero: Profile) async throws {
         guard shouldDeliverLocally(eventType: .questRejected, forTargetRecordName: hero.id.recordName), isNotificationEnabled(
             for: .questRejected,
@@ -378,6 +384,7 @@ final class NotificationService {
         try await send(.questRejected, to: hero, title: title, body: body)
     }
 
+    // Gate: rides send(.choreDueReminder)'s shouldDeliverLocally so the widget snapshot still lands when the banner is suppressed. Outcome: hero-only nudge.
     func sendDailyChoreNudge(
         to hero: Profile,
         todayCompleted: Int,
@@ -401,6 +408,7 @@ final class NotificationService {
         )
     }
 
+    /// No gate: cancellation only, never posts a banner.
     func removePendingNotificationRequests(withIdentifier identifier: String) {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
     }
@@ -447,6 +455,7 @@ final class NotificationService {
         verificationCategoryRegistered = true
     }
 
+    // Bypass: badge count is parent-only pending-review signal, not a banner, so it gates on isParent instead of shouldDeliverLocally; heroes clear.
     func updateAppBadgeCount(pendingCount: Int, role: UserRole? = nil) async {
         let isParent = role?.isParent ?? appState.currentProfile?.role.isParent ?? false
         guard isParent else {
@@ -464,6 +473,7 @@ final class NotificationService {
         }
     }
 
+    // Bypass: badge clear only, never posts a banner.
     func clearAppBadge() async {
         currentAppBadgeCount = 0
         do {

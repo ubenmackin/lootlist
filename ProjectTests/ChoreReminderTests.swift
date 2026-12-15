@@ -193,4 +193,54 @@ final class ChoreReminderTests: XCTestCase {
         RolloverNudgeScheduler.cancelRolloverNudge(center: cancelCenter)
         XCTAssertTrue(cancelCenter.isEmpty)
     }
+
+    func testDailyReminderDeviceRouting() async {
+        // WHY daily chores belong to heroes, so the daily reminder never fires on parent devices.
+        XCTAssertFalse(NotificationEventType.choreDueReminder.isRelevantForParent)
+        XCTAssertTrue(NotificationEventType.choreDueReminder.isRelevantForHero)
+        XCTAssertFalse(NotificationEventType.choreDueReminder.defaultEnabledForParent)
+        XCTAssertTrue(NotificationEventType.choreDueReminder.defaultEnabledForHero)
+        XCTAssertTrue(NotificationEventType.rolloverNudge.isRelevantForParent)
+        XCTAssertFalse(NotificationEventType.rolloverNudge.isRelevantForHero)
+        XCTAssertTrue(NotificationEventType.rolloverNudge.defaultEnabledForParent)
+        XCTAssertFalse(NotificationEventType.rolloverNudge.defaultEnabledForHero)
+
+        // WHY parent weekly-only: scheduling weekly clears a stale daily on parent-hero flip.
+        let parentCenter = TestChoreCenter(
+            authorization: .authorized,
+            seeded: [makeRequest(identifier: RolloverNudgeScheduler.choreDueIdentifier)]
+        )
+        await RolloverNudgeScheduler.scheduleWeeklyRolloverNudge(
+            payoutDay: .sunday,
+            now: Date(),
+            center: parentCenter
+        )
+        XCTAssertNotNil(parentCenter.request(for: RolloverNudgeScheduler.identifier))
+        XCTAssertNil(parentCenter.request(for: RolloverNudgeScheduler.choreDueIdentifier))
+        XCTAssertEqual(parentCenter.count, 1)
+
+        // WHY hero daily-only: scheduling daily clears a stale weekly on parent-hero flip.
+        let heroDefaults = UserDefaults.ephemeral()
+        heroDefaults.set(true, forKey: NotificationEventType.choreDueReminder.userDefaultsKey)
+        let heroCenter = TestChoreCenter(
+            authorization: .authorized,
+            seeded: [makeRequest(identifier: RolloverNudgeScheduler.identifier)]
+        )
+        await RolloverNudgeScheduler.scheduleDailyChoreReminder(center: heroCenter, defaults: heroDefaults)
+        XCTAssertNotNil(heroCenter.request(for: RolloverNudgeScheduler.choreDueIdentifier))
+        XCTAssertNil(heroCenter.request(for: RolloverNudgeScheduler.identifier))
+        XCTAssertEqual(heroCenter.count, 1)
+
+        // WHY sync cancel: role changes clear both the weekly and daily nudges.
+        let cancelBothCenter = TestChoreCenter(
+            authorization: .authorized,
+            seeded: [
+                makeRequest(identifier: RolloverNudgeScheduler.identifier),
+                makeRequest(identifier: RolloverNudgeScheduler.choreDueIdentifier)
+            ]
+        )
+        XCTAssertEqual(cancelBothCenter.count, 2)
+        RolloverNudgeScheduler.cancelRolloverNudge(center: cancelBothCenter)
+        XCTAssertTrue(cancelBothCenter.isEmpty)
+    }
 }

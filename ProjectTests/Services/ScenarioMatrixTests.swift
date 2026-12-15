@@ -596,6 +596,10 @@ struct ScenarioMatrixTests {
         )
         await sut.cache.upsertQuest(quest)
         await sut.cache.upsertQuestCompletions([completion])
+        // WHY mock fallback: quest stitch falls back to CloudKit when cache is not authoritative.
+        sut.cloudKit.seedMockRecords([quest, completion])
+        sut.cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .profile)
+        sut.cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .family)
         sut.cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .quest)
         sut.cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .questCompletion)
         sut.cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .allowancePeriod)
@@ -620,6 +624,7 @@ struct ScenarioMatrixTests {
         #expect(second.paidAmount == goldReward)
 
         // WHY single period: one allowance period per hero week.
+        sut.cache.markCacheFreshForTests(familyRecordName: family.id.recordName, type: .allowancePeriod)
         let periods = await sut.treasuryService.fetchAllowancePeriods(family: family)
         #expect(periods.count == 1)
     }

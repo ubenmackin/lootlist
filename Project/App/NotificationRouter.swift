@@ -124,20 +124,20 @@ final class NotificationRouter: NSObject, @preconcurrency UNUserNotificationCent
     private func route(for eventType: NotificationEventType, profileID: String?) -> NotificationRoute? {
         switch eventType {
         case .questNeedsReview:
-            // A completion is awaiting review — surface the pending list with
-            // the completing hero as context.
+            // Parent-only review banner — surface the pending list with the completing hero as context.
             return .pendingVerifications(heroRecordName: profileID)
-        case .questAssigned, .questCompleted, .questRejected, .choreDueReminder:
-            // Quest lifecycle plus chore-due banners concern the viewer's own quest surface;
+        case .questAssigned, .questCompleted, .questRejected, .questMissed, .choreDueReminder:
+            // Hero-relevant quest banners concern the viewer's own quest surface;
             // the authoring peer (creator / verifier) is not the destination.
             return .quests
         case .spendingLogged:
-            // The spender owns the content — require the peer to route.
+            // Parent-only spend banner — require the peer spender to route to that hero's ledger.
             guard let profileID else { return nil }
             return .heroLedger(heroRecordName: profileID)
-        case .levelUp, .goldEarned, .questMissed, .trophyEarned, .streakMilestone, .spendDailyDigest, .rolloverNudge:
-            // Informational banners (weekly loot, progress, daily spend rollup) have no dedicated
-            // destination beyond acknowledgment — the digest spans heroes, so no single ledger owns it.
+        case .levelUp, .goldEarned, .trophyEarned, .streakMilestone, .spendDailyDigest, .rolloverNudge:
+            // Informational only, no tap destination: shared celebrations (levelUp/goldEarned/trophyEarned/streakMilestone)
+            // stay hero-relevant but have no dedicated surface, and parent-only digests spanning heroes
+            // with no single ledger owner (spendDailyDigest/rolloverNudge, both hero-irrelevant).
             return nil
         }
     }
