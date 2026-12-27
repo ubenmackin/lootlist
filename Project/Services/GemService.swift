@@ -76,13 +76,26 @@ final class GemService {
 
         if let appState {
             do {
-                try ActiveFamilyScopeGuard.requireAuthenticatedActiveProfile(profile, appState: appState)
-                try ActiveFamilyScopeGuard.requireActiveFamilyScope(
-                    familyRef: profile.family,
-                    zoneID: profile.id.zoneID,
-                    appState: appState,
-                    cloudKit: cloudKitService
-                )
+                if appState.authStatus == .authenticated,
+                   let acting = appState.currentProfile,
+                   acting.role.isParent
+                {
+                    // WHY parent-on-behalf: parent verifying or completing a child's quest credits loot-drop gems to the child.
+                    try ActiveFamilyScopeGuard.requireActiveFamilyScope(
+                        familyRef: profile.family,
+                        zoneID: profile.id.zoneID,
+                        appState: appState,
+                        cloudKit: cloudKitService
+                    )
+                } else {
+                    try ActiveFamilyScopeGuard.requireAuthenticatedActiveProfile(profile, appState: appState)
+                    try ActiveFamilyScopeGuard.requireActiveFamilyScope(
+                        familyRef: profile.family,
+                        zoneID: profile.id.zoneID,
+                        appState: appState,
+                        cloudKit: cloudKitService
+                    )
+                }
             } catch let error as ScopeViolation {
                 if case .noActiveProfile = error {
                     let activeFamilyName = appState.family?.id.recordName ?? appState.currentProfile?.family.recordID.recordName

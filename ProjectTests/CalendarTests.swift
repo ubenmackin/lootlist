@@ -7,7 +7,9 @@
 
 import Foundation
 @testable import LootList
+import SwiftData
 import SwiftUI
+import UIKit
 import XCTest
 
 @MainActor
@@ -237,6 +239,167 @@ final class CalendarTests: XCTestCase {
             createdByRecordName: "parent-calendar"
         )
         XCTAssertFalse(weekDays.contains { inactive.isScheduled(on: $0, template: template, payoutDay: payoutDay) })
+    }
+
+    func testCalendarNormalizesReferenceDateAndAvoidsEagerDetailLink() throws {
+        // WHY stability: sub-second Date() inputs must collapse to one UTC startOfDay to avoid AttributeGraph layout loops.
+        let instantA = Date(timeIntervalSince1970: 1_798_360_100.125)
+        let instantB = Date(timeIntervalSince1970: 1_798_360_999.875)
+        let viewA = ChoreCalendarView(quests: [], templates: [], payoutDay: .sunday, referenceDate: instantA)
+        let viewB = ChoreCalendarView(quests: [], templates: [], payoutDay: .sunday, referenceDate: instantB)
+        XCTAssertEqual(viewA.referenceDate, viewB.referenceDate)
+        XCTAssertEqual(viewA.referenceDate, WeekMath.startOfDay(for: instantA))
+
+        // WHY value-based route + UTC days: ChoreCalendarView uses lazy NavigationLink(value:) and formats UTC day numbers.
+        let calendarSource = try productionSource(relativePath: "Project/Views/Quests/ChoreCalendarView.swift")
+        XCTAssertTrue(calendarSource.contains("NavigationLink("))
+        XCTAssertTrue(calendarSource.contains("value: ChoreDetailRoute("))
+        XCTAssertFalse(calendarSource.contains("NavigationLink {"))
+        XCTAssertFalse(calendarSource.contains(".navigationDestination(item:"))
+        XCTAssertTrue(calendarSource.contains("Calendar.iso8601UTC.component(.day, from: day)"))
+
+        let heroDetailSource = try productionSource(relativePath: "Project/Views/Guild/HeroDetailView.swift")
+        XCTAssertFalse(heroDetailSource.contains("NavigationLink {"))
+        XCTAssertFalse(heroDetailSource.contains(".navigationDestination(item:"))
+
+        let heroInlineSource = try productionSource(relativePath: "Project/Views/Guild/HeroDetailInlineView.swift")
+        XCTAssertFalse(heroInlineSource.contains("NavigationLink {"))
+        XCTAssertFalse(heroInlineSource.contains(".navigationDestination(item:"))
+
+        let mondayUTC = try XCTUnwrap(WeekMath.date(fromDayKey: "2026-12-21"))
+        let saturdayUTC = try XCTUnwrap(WeekMath.date(fromDayKey: "2026-12-26"))
+        XCTAssertEqual(WeekMath.weekdayCode(for: mondayUTC), "monday")
+        XCTAssertEqual(Calendar.iso8601UTC.component(.day, from: mondayUTC), 21)
+        XCTAssertEqual(WeekMath.weekdayCode(for: saturdayUTC), "saturday")
+        XCTAssertEqual(Calendar.iso8601UTC.component(.day, from: saturdayUTC), 26)
+    }
+
+    func testParentNavigationChainRendersWithoutLayoutLoop() throws {
+        let scopeKey = "questLog.calendarScope"
+        let previousScope = UserDefaults.standard.object(forKey: scopeKey)
+        UserDefaults.standard.set(CalendarScope.thisWeek.rawValue, forKey: scopeKey)
+        defer {
+            if let previousScope {
+                UserDefaults.standard.set(previousScope, forKey: scopeKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: scopeKey)
+            }
+        }
+
+        let defaults = UserDefaults.ephemeral()
+        let cache = try CacheService(inMemory: true, defaults: defaults)
+        SampleData.populate(cacheService: cache)
+        let container = try XCTUnwrap(cache.container)
+
+        let cloudKit = MockCloudKitService(zoneID: SampleData.zoneID)
+        cloudKit.activeIsOwner = true
+        let appState = AppState.testState(defaults: defaults)
+        appState.cacheService = cache
+        appState.family = SampleData.family
+        appState.familyZoneID = SampleData.zoneID
+        appState.currentProfile = SampleData.parentProfile
+        appState.isZoneOwner = true
+        appState.authStatus = .authenticated
+
+        let xpService = XPService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+        let treasuryService = TreasuryService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+        let questService = QuestService(cloudKit: cloudKit, xpService: xpService, cacheService: cache, treasuryService: treasuryService, appState: appState)
+        let familyService = FamilyService(cloudKit: cloudKit, appState: appState, questService: questService, cacheService: cache)
+        let achievementService = AchievementService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+        let spendingService = SpendingService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+        let appSyncCoordinator = AppSyncCoordinator()
+        let toastManager = ToastManager()
+        let heroMaya = try XCTUnwrap(cache.fetchProfile(recordName: "hero_maya", family: "fam_garcia"))
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        @MainActor
+        final class PathBox: ObservableObject {
+            @Published var path = NavigationPath()
+        }
+
+        struct RouteHostView: View {
+            @ObservedObject var pathBox: PathBox
+            let hero: ProfileCache
+            let spending: SpendingService
+
+            var body: some View {
+                NavigationStack(path: $pathBox.path) {
+                    Text("Dashboard Root")
+                        .navigationDestination(for: FamilyDashboardRoute.self) { route in
+                            switch route {
+                            case .heroDetail:
+                                HeroDetailView(hero: hero, familyRecordName: "fam_garcia", spending: spending)
+                            case .heroQuests:
+                                QuestLogView(initialHero: hero, familyRecordName: "fam_garcia", profileRecordName: "parent_dad")
+                            case .heroTreasury:
+                                HeroLedgerView(hero: hero, familyRecordName: "fam_garcia", spending: spending)
+                            case let .heroSavingsGoals(heroRecordName):
+                                KidsSavingsGoalsView(familyRecordName: "fam_garcia", focusedProfileRecordName: heroRecordName)
+                            }
+                        }
+                        .navigationDestination(for: ChoreDetailRoute.self) { route in
+                            QuestDetailRouteView(route: route)
+                        }
+                }
+            }
+        }
+
+        let pathBox = PathBox()
+        let host = UIHostingController(
+            rootView: RouteHostView(pathBox: pathBox, hero: heroMaya, spending: spendingService)
+                .environment(appState)
+                .environment(questService)
+                .environment(familyService)
+                .environment(treasuryService)
+                .environment(achievementService)
+                .environment(appSyncCoordinator)
+                .environment(toastManager)
+                .modelContainer(container)
+        )
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+
+        func settle(_ label: String) {
+            let start = Date()
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertLessThan(Date().timeIntervalSince(start), 2.0, "\(label) should settle without a layout loop")
+        }
+
+        settle("root")
+        pathBox.path.append(FamilyDashboardRoute.heroDetail(heroRecordName: "hero_maya"))
+        settle("heroDetail")
+        pathBox.path.append(FamilyDashboardRoute.heroQuests(heroRecordName: "hero_maya"))
+        settle("heroQuests")
+        pathBox.path.append(ChoreDetailRoute(questRecordName: "quest_hero1_1", familyRecordName: "fam_garcia"))
+        settle("choreDetail")
+
+        for (label, sizeClass) in [("compact", UserInterfaceSizeClass.compact), ("regular", UserInterfaceSizeClass.regular)] {
+            let dashboardHost = UIHostingController(
+                rootView: FamilyDashboardView(spending: spendingService, familyRecordName: "fam_garcia", profileRecordName: "parent_dad")
+                    .environment(\.horizontalSizeClass, sizeClass)
+                    .environment(appState)
+                    .environment(questService)
+                    .environment(familyService)
+                    .environment(treasuryService)
+                    .environment(achievementService)
+                    .environment(appSyncCoordinator)
+                    .environment(toastManager)
+                    .modelContainer(container)
+            )
+            window.rootViewController = dashboardHost
+            let start = Date()
+            dashboardHost.view.setNeedsLayout()
+            dashboardHost.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertLessThan(Date().timeIntervalSince(start), 2.0, "FamilyDashboardView (\(label)) should settle cleanly")
+        }
     }
 
     /// WHY file location: tests resolve production sources from the workspace root via the test file path.

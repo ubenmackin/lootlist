@@ -296,7 +296,9 @@ final class QuestRewardService {
                     context: "QuestRewardService.applyReward"
                 )
                 await stampCompletionCredit(completion, xpGain: grant)
-                return RewardClaimOutcome(earlyResult: nil, heroProfile: heroProfile, baselineBanked: freshBanked)
+                // WHY refresh after addXP: pre-award heroProfile holds stale XP that lootDrop gem credit would overwrite.
+                let postAwardHero = resolveAuthoritativeHero(hero)
+                return RewardClaimOutcome(earlyResult: nil, heroProfile: postAwardHero, baselineBanked: freshBanked)
             }
         }
         if let earlyResult = outcome.earlyResult {

@@ -9,6 +9,44 @@ import os
 import SwiftData
 import SwiftUI
 
+/// Resolves a pure value `ChoreDetailRoute` from SwiftData so parent stacks avoid capturing @Model objects.
+struct QuestDetailRouteView: View {
+    let route: ChoreDetailRoute
+
+    @Query private var matchingQuests: [QuestCache]
+
+    init(route: ChoreDetailRoute) {
+        self.route = route
+        let targetFamily = route.familyRecordName
+        let targetQuest = route.questRecordName
+        if targetFamily.isEmpty || targetQuest.isEmpty {
+            _matchingQuests = Query(
+                filter: #Predicate<QuestCache> { $0.familyRecordName == "__empty__" },
+                sort: HubQueryProvider.questSort()
+            )
+        } else {
+            _matchingQuests = Query(
+                filter: #Predicate<QuestCache> {
+                    $0.familyRecordName == targetFamily && $0.recordName == targetQuest
+                },
+                sort: HubQueryProvider.questSort()
+            )
+        }
+    }
+
+    var body: some View {
+        if let quest = matchingQuests.first {
+            QuestDetailView(quest: quest)
+        } else {
+            ContentUnavailableView(
+                "Quest Unavailable",
+                systemImage: "scroll",
+                description: Text("This quest could not be loaded.")
+            )
+        }
+    }
+}
+
 struct QuestDetailView: View {
     let quest: QuestCache
     let initialLog: QuestCompletionCache?
@@ -21,10 +59,27 @@ struct QuestDetailView: View {
 
     @Query private var cachedCompletions: [QuestCompletionCache]
     @Query private var cachedTemplates: [QuestTemplateCache]
+    @Query private var cachedProfiles: [ProfileCache]
 
     @State private var isCompleting: Bool = false
     @State private var showQuestHelp: Bool = false
     @State private var completionNote: String = ""
+
+    private var assigneeProfileRow: ProfileCache? {
+        cachedProfiles.first { $0.recordName == quest.assigneeRecordName }
+    }
+
+    private var viewerProfileRow: ProfileCache? {
+        HubQueryProvider.resolveViewerRow(
+            rows: cachedProfiles,
+            profileRecordName: nil,
+            fallbackRecordName: appState.currentProfile?.id.recordName
+        )
+    }
+
+    private var isParentViewer: Bool {
+        viewerProfileRow?.roleEnum?.isParent ?? (appState.currentProfile?.role.isParent == true)
+    }
 
     private var template: QuestTemplateCache? {
         cachedTemplates.first(where: { $0.recordName == quest.templateRecordName })
@@ -88,9 +143,17 @@ struct QuestDetailView: View {
             // WHY: fail-closed — empty scope must return zero rows via indexed predicate, never an unscoped scan across families.
             let emptyTemplateFilter = QuestTemplateCache.emptyPredicate()
             _cachedTemplates = Query(filter: emptyTemplateFilter, sort: \QuestTemplateCache.name)
+            _cachedProfiles = Query(
+                filter: ProfileCache.familyPredicate(familyRecordName: "__empty__"),
+                sort: HubQueryProvider.profileSort()
+            )
         } else {
             let templateFilter = QuestTemplateCache.recordPredicate(recordName: targetTemplate, familyRecordName: targetFamily)
             _cachedTemplates = Query(filter: templateFilter, sort: \QuestTemplateCache.name)
+            _cachedProfiles = Query(
+                filter: ProfileCache.familyPredicate(familyRecordName: targetFamily),
+                sort: HubQueryProvider.profileSort()
+            )
         }
     }
 
@@ -301,32 +364,58 @@ struct QuestDetailView: View {
 
     private var completeButton: some View {
         VStack(spacing: 12) {
-            Button {
-                Task { await completeQuest() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: isFullyCompleted ? "checkmark.seal.fill" : (hasPendingLog ? "hourglass" : "checkmark.circle.fill"))
-                    Text(completeButtonLabel)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .tint(isFullyCompleted ? Color(DesignSystemConstants.Colors.primaryGreen) :
-                (hasPendingLog ? Color(DesignSystemConstants.Colors.accentBlue) : Color(DesignSystemConstants.Colors.primaryGreen)))
-            .disabled(completeButtonDisabled)
-            .opacity(completeButtonDisabled ? 0.5 : 1)
-
-            if hasPendingLog, let logToWithdraw = pendingLog {
-                Button(role: .destructive) {
-                    Task { await withdrawCompletion(logToWithdraw) }
+            if hasPendingLog, let logToReview = pendingLog, isParentViewer {
+                Button {
+                    Task { await approvePendingCompletion(logToReview) }
                 } label: {
-                    Label("Unsubmit Completion", systemImage: "arrow.uturn.backward.circle")
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text("Approve Completion")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .tint(Color(DesignSystemConstants.Colors.primaryGreen))
+                .disabled(isCompleting)
+
+                Button(role: .destructive) {
+                    Task { await rejectPendingCompletion(logToReview) }
+                } label: {
+                    Label("Reject Completion", systemImage: "xmark.circle")
                         .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.bordered)
                 .disabled(isCompleting)
+            } else {
+                Button {
+                    Task { await completeQuest() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: isFullyCompleted ? "checkmark.seal.fill" : (hasPendingLog ? "hourglass" : "checkmark.circle.fill"))
+                        Text(completeButtonLabel)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .tint(isFullyCompleted ? Color(DesignSystemConstants.Colors.primaryGreen) :
+                    (hasPendingLog ? Color(DesignSystemConstants.Colors.accentBlue) : Color(DesignSystemConstants.Colors.primaryGreen)))
+                .disabled(completeButtonDisabled)
+                .opacity(completeButtonDisabled ? 0.5 : 1)
+
+                if hasPendingLog, let logToWithdraw = pendingLog {
+                    Button(role: .destructive) {
+                        Task { await withdrawCompletion(logToWithdraw) }
+                    } label: {
+                        Label("Unsubmit Completion", systemImage: "arrow.uturn.backward.circle")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isCompleting)
+                }
             }
 
             if !isFullyCompleted {
@@ -389,7 +478,14 @@ struct QuestDetailView: View {
     }
 
     private func completeQuest() async {
-        guard let profile = appState.currentProfile else {
+        let zoneID = appState.resolvedFamilyZoneID(fallbackRecord: quest)
+        // WHY assignee-first: when a parent marks a quest complete on behalf of a child, credit belongs to the assigned hero.
+        let targetProfile: Profile? = if let assigneeRow = assigneeProfileRow {
+            assigneeRow.toProfile(zoneID: zoneID)
+        } else {
+            appState.currentProfile
+        }
+        guard let profile = targetProfile else {
             toastManager?.show(message: "No active hero profile.", type: .error)
             return
         }
@@ -404,6 +500,42 @@ struct QuestDetailView: View {
         } catch {
             logger.error("Failed to complete quest: \(error, privacy: .private)")
             toastManager?.show(message: "Could not complete the quest. Please try again.", type: .error)
+        }
+    }
+
+    private func approvePendingCompletion(_ log: QuestCompletionCache) async {
+        let zoneID = appState.resolvedFamilyZoneID(fallbackRecord: log)
+        let parentProfile: Profile? = if let viewerRow = viewerProfileRow {
+            viewerRow.toProfile(zoneID: zoneID)
+        } else {
+            appState.currentProfile
+        }
+        guard let parent = parentProfile else { return }
+        isCompleting = true
+        defer { isCompleting = false }
+        do {
+            _ = try await questService.verify(questLog: log, by: parent)
+        } catch {
+            logger.error("Failed to approve pending completion: \(error, privacy: .private)")
+            toastManager?.show(message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription, type: .error)
+        }
+    }
+
+    private func rejectPendingCompletion(_ log: QuestCompletionCache) async {
+        let zoneID = appState.resolvedFamilyZoneID(fallbackRecord: log)
+        let parentProfile: Profile? = if let viewerRow = viewerProfileRow {
+            viewerRow.toProfile(zoneID: zoneID)
+        } else {
+            appState.currentProfile
+        }
+        guard let parent = parentProfile else { return }
+        isCompleting = true
+        defer { isCompleting = false }
+        do {
+            _ = try await questService.reject(questLog: log, by: parent)
+        } catch {
+            logger.error("Failed to reject pending completion: \(error, privacy: .private)")
+            toastManager?.show(message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription, type: .error)
         }
     }
 

@@ -7,6 +7,12 @@
 
 import SwiftUI
 
+/// Pure value-type route for pushing a chore detail view without capturing @Model rows.
+struct ChoreDetailRoute: Hashable, Sendable {
+    let questRecordName: String
+    let familyRecordName: String
+}
+
 /// Week-strip calendar for chores with due dots and a selected-day list.
 /// Week boundaries come exclusively from `WeekMath`; this view never computes
 /// week math itself and renders read-only rows that navigate to detail.
@@ -14,7 +20,7 @@ struct ChoreCalendarView: View {
     let quests: [QuestCache]
     let templates: [QuestTemplateCache]
     var payoutDay: PayoutDay = .sunday
-    var referenceDate = Date()
+    var referenceDate = WeekMath.startOfDay(for: Date())
 
     @State private var selectedDate: Date?
 
@@ -28,7 +34,8 @@ struct ChoreCalendarView: View {
         self.quests = quests
         self.templates = templates
         self.payoutDay = payoutDay
-        self.referenceDate = referenceDate
+        // WHY UTC day floor: stabilizes view inputs across sub-second body re-evaluations.
+        self.referenceDate = WeekMath.startOfDay(for: referenceDate)
         self._selectedDate = State(initialValue: selectedDate)
     }
 
@@ -99,7 +106,7 @@ struct ChoreCalendarView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("calendar.dayCell")
-                .accessibilityLabel("\(WeekMath.shortName(for: WeekMath.weekdayCode(for: day))), \(day.formatted(.dateTime.month().day()))")
+                .accessibilityLabel("\(WeekMath.shortName(for: WeekMath.weekdayCode(for: day))), \(Self.utcMonthDayText(for: day))")
                 .accessibilityValue(hasDueChores(on: day) ? "Has due chores" : "No due chores")
                 .accessibilityHint("Shows chores due this day.")
             }
@@ -112,7 +119,7 @@ struct ChoreCalendarView: View {
         return VStack(spacing: 4) {
             Text(WeekMath.shortName(for: WeekMath.weekdayCode(for: day)))
                 .font(.caption.weight(.semibold))
-            Text(day, format: .dateTime.day())
+            Text(Self.utcDayNumberText(for: day))
                 .font(.body.weight(isSelected ? .bold : .regular))
             Circle()
                 .fill(hasDue ? Color(DesignSystemConstants.Colors.primaryGreen) : Color.clear)
@@ -142,9 +149,12 @@ struct ChoreCalendarView: View {
                     .padding(.vertical, DesignSystemConstants.Padding.large)
             } else {
                 ForEach(selectedChores) { quest in
-                    NavigationLink {
-                        QuestDetailView(quest: quest)
-                    } label: {
+                    NavigationLink(
+                        value: ChoreDetailRoute(
+                            questRecordName: quest.recordName,
+                            familyRecordName: quest.familyRecordName
+                        )
+                    ) {
                         VStack(alignment: .leading, spacing: 4) {
                             ChoreRowCard(
                                 title: quest.questName,
@@ -161,6 +171,17 @@ struct ChoreCalendarView: View {
                 }
             }
         }
+    }
+
+    private static func utcDayNumberText(for day: Date) -> String {
+        // WHY UTC calendar: weekDays are UTC-midnight anchored, so local formatting shifts day numbers in negative offsets.
+        String(Calendar.iso8601UTC.component(.day, from: day))
+    }
+
+    private static func utcMonthDayText(for day: Date) -> String {
+        var style = Date.FormatStyle().month().day()
+        style.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        return day.formatted(style)
     }
 
     private func subtitle(for quest: QuestCache) -> String? {

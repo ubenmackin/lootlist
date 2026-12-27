@@ -195,4 +195,250 @@ struct QuestCompletionServiceTests {
         let logs = try await completionService.fetchQuestLogs(for: hero)
         #expect(logs.isEmpty)
     }
+
+    @Test
+    func `parent marking child autoApprove quest complete credits child fully`() async throws {
+        let stack = try makeStack()
+        let zoneID = stack.zoneID
+        let cloudKit = stack.cloudKit
+        let cache = stack.cache
+        let appState = stack.appState
+        var family = stack.family
+        family.payoutPolicy = .realTime
+        var hero = stack.hero
+        hero.payoutPolicy = .realTime
+        let parentID = CKRecord.ID(recordName: "parent-on-behalf", zoneID: zoneID)
+        let parent = Profile(
+            displayName: "Dad",
+            role: .guildMaster,
+            iCloudUserID: parentID,
+            family: CKRecord.Reference(recordID: family.id, action: .none),
+            id: parentID
+        )
+
+        await cache.upsertFamily(family)
+        await cache.upsertProfile(hero)
+        await cache.upsertProfile(parent)
+        appState.family = family
+        appState.currentProfile = parent
+
+        let xpService = XPService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+        let treasuryService = TreasuryService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+        let rewardService = QuestRewardService(
+            cloudKit: cloudKit,
+            cacheService: cache,
+            appState: appState,
+            syncCoordinator: NoopSyncEnqueuing(),
+            xpService: xpService,
+            treasuryService: treasuryService
+        )
+        let completionService = QuestCompletionService(
+            cloudKit: cloudKit,
+            cacheService: cache,
+            appState: appState,
+            syncCoordinator: NoopSyncEnqueuing(),
+            xpService: xpService,
+            rewardService: rewardService
+        )
+
+        let weekOf = WeekMath.startOfWeek(for: Date(), payoutDay: family.payoutDay)
+        let quest = Quest(
+            template: CKRecord.Reference(recordID: CKRecord.ID(recordName: "tmpl-parent-auto", zoneID: zoneID), action: .none),
+            assignee: CKRecord.Reference(recordID: hero.id, action: .none),
+            goldReward: 1000,
+            xpReward: 40,
+            scheduleType: .weeklyFlexible,
+            targetCount: 1,
+            isAllOrNothing: false,
+            approvalMode: .autoApprove,
+            weekOf: weekOf,
+            createdBy: CKRecord.Reference(recordID: parent.id, action: .none),
+            family: CKRecord.Reference(recordID: family.id, action: .none),
+            name: "Keep Room Clean",
+            id: CKRecord.ID(recordName: "quest-parent-auto", zoneID: zoneID)
+        )
+        await cache.upsertQuest(quest)
+
+        // Parent calls markComplete even when supplying their own parent profile (or the child's).
+        let completion = try await completionService.markComplete(quest: quest, by: parent, note: "Checked room")
+
+        #expect(completion.completedBy.recordID == hero.id)
+        #expect(completion.verificationStatus == .autoApproved)
+        #expect(completion.xpCredited == 40)
+        #expect(completion.note == "Checked room")
+
+        let cachedHero = try #require(cache.fetchProfile(recordName: hero.id.recordName, family: family.id.recordName))
+        let cachedParent = try #require(cache.fetchProfile(recordName: parent.id.recordName, family: family.id.recordName))
+        #expect(cachedHero.xpTotal == hero.xp + 40)
+        #expect(cachedParent.xpTotal == 0)
+
+        let rewardID = RewardEvent.recordID(completionRecordName: completion.id.recordName, zoneID: zoneID)
+        let rewardRow = try #require(cache.fetchRewardEvent(recordName: rewardID.recordName, family: family.id.recordName))
+        #expect(rewardRow.profileRecordName == hero.id.recordName)
+        #expect(rewardRow.goldAmount == 1000)
+
+        let ledgers = cache.fetchLedgerEntries(family: family.id.recordName)
+        #expect(BucketService.totalBalance(for: ledgers, profileRecordName: hero.id.recordName) == 1000)
+        #expect(BucketService.totalBalance(for: ledgers, profileRecordName: parent.id.recordName) == 0)
+    }
+
+    @Test
+    func `parent marking child parentVerify quest complete verifies immediately and credits child`() async throws {
+        try await RPGFlagGate.withRPGFlag(true) {
+            let stack = try makeStack()
+            let zoneID = stack.zoneID
+            let cloudKit = stack.cloudKit
+            let cache = stack.cache
+            let appState = stack.appState
+            var family = stack.family
+            family.payoutPolicy = .realTime
+            var hero = stack.hero
+            hero.payoutPolicy = .realTime
+            let parentID = CKRecord.ID(recordName: "parent-verify-behalf", zoneID: zoneID)
+            let parent = Profile(
+                displayName: "Mom",
+                role: .guildMaster,
+                iCloudUserID: parentID,
+                family: CKRecord.Reference(recordID: family.id, action: .none),
+                id: parentID
+            )
+
+            await cache.upsertFamily(family)
+            await cache.upsertProfile(hero)
+            await cache.upsertProfile(parent)
+            appState.family = family
+            appState.currentProfile = parent
+            appState.authStatus = .authenticated
+
+            let xpService = XPService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+            let treasuryService = TreasuryService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+            let gemService = GemService(
+                cloudKitService: cloudKit,
+                cacheService: cache,
+                appState: appState
+            )
+            let lootDropService = LootDropService(gemService: gemService)
+            lootDropService.rollProvider = { rarity, _ in
+                LootDrop(gemAmount: 12, description: "Test Gem Pouch", rarity: rarity)
+            }
+            let rewardService = QuestRewardService(
+                cloudKit: cloudKit,
+                cacheService: cache,
+                appState: appState,
+                syncCoordinator: NoopSyncEnqueuing(),
+                xpService: xpService,
+                treasuryService: treasuryService,
+                lootDropService: lootDropService
+            )
+            let completionService = QuestCompletionService(
+                cloudKit: cloudKit,
+                cacheService: cache,
+                appState: appState,
+                syncCoordinator: NoopSyncEnqueuing(),
+                xpService: xpService,
+                rewardService: rewardService
+            )
+
+            let weekOf = WeekMath.startOfWeek(for: Date(), payoutDay: family.payoutDay)
+            let quest = Quest(
+                template: CKRecord.Reference(recordID: CKRecord.ID(recordName: "tmpl-parent-verify", zoneID: zoneID), action: .none),
+                assignee: CKRecord.Reference(recordID: hero.id, action: .none),
+                goldReward: 1000,
+                xpReward: 50,
+                scheduleType: .weeklyFlexible,
+                targetCount: 1,
+                isAllOrNothing: false,
+                approvalMode: .parentVerify,
+                weekOf: weekOf,
+                createdBy: CKRecord.Reference(recordID: parent.id, action: .none),
+                family: CKRecord.Reference(recordID: family.id, action: .none),
+                name: "Keep Bathroom Clean",
+                id: CKRecord.ID(recordName: "quest-parent-verify", zoneID: zoneID)
+            )
+            await cache.upsertQuest(quest)
+
+            let completedAt = Date()
+            let completion = try await completionService.markComplete(quest: quest, by: hero, at: completedAt)
+
+            #expect(completion.completedBy.recordID == hero.id)
+            #expect(completion.verificationStatus == .verified)
+            #expect(completion.verifiedBy?.recordID == parent.id)
+            #expect(completion.verifiedDate == completedAt)
+            #expect(completion.xpCredited == 50)
+
+            let cachedHero = try #require(cache.fetchProfile(recordName: hero.id.recordName, family: family.id.recordName))
+            let cachedParent = try #require(cache.fetchProfile(recordName: parent.id.recordName, family: family.id.recordName))
+            #expect(cachedHero.xpTotal == hero.xp + 50)
+            #expect(cachedParent.xpTotal == 0)
+
+            let gemLedgerID = GemLedger.deterministicRecordID(
+                profileRecordName: hero.id.recordName,
+                eventKey: completion.id.recordName,
+                source: "lootDrop",
+                zoneID: zoneID
+            )
+            let gemRow = try #require(cache.fetchGemLedger(recordName: gemLedgerID.recordName, family: family.id.recordName))
+            #expect(gemRow.amount == 12)
+            #expect(gemRow.profileRecordName == hero.id.recordName)
+
+            let ledgers = cache.fetchLedgerEntries(family: family.id.recordName)
+            #expect(BucketService.totalBalance(for: ledgers, profileRecordName: hero.id.recordName) == 1000)
+            #expect(BucketService.totalBalance(for: ledgers, profileRecordName: parent.id.recordName) == 0)
+        }
+    }
+
+    @Test
+    func `parent supplying unrelated sibling profile throws unauthorized`() async throws {
+        let stack = try makeStack()
+        let zoneID = stack.zoneID
+        let cloudKit = stack.cloudKit
+        let cache = stack.cache
+        let appState = stack.appState
+        let family = stack.family
+        let hero = stack.hero
+        let parentID = CKRecord.ID(recordName: "parent-sibling-guard", zoneID: zoneID)
+        let parent = Profile(
+            displayName: "Dad",
+            role: .guildMaster,
+            iCloudUserID: parentID,
+            family: CKRecord.Reference(recordID: family.id, action: .none),
+            id: parentID
+        )
+        let siblingID = CKRecord.ID(recordName: "hero-sibling", zoneID: zoneID)
+        let sibling = Profile(
+            displayName: "Sibling",
+            role: .hero,
+            iCloudUserID: siblingID,
+            family: CKRecord.Reference(recordID: family.id, action: .none),
+            id: siblingID
+        )
+        await cache.upsertFamily(family)
+        await cache.upsertProfile(hero)
+        await cache.upsertProfile(parent)
+        await cache.upsertProfile(sibling)
+        appState.family = family
+        appState.currentProfile = parent
+
+        let completionService = makeCompletionService(cloudKit: cloudKit, cache: cache, appState: appState)
+        let weekOf = WeekMath.startOfWeek(for: Date(), payoutDay: family.payoutDay)
+        let quest = Quest(
+            template: CKRecord.Reference(recordID: CKRecord.ID(recordName: "tmpl-sib", zoneID: zoneID), action: .none),
+            assignee: CKRecord.Reference(recordID: hero.id, action: .none),
+            goldReward: 500,
+            xpReward: 15,
+            scheduleType: .weeklyFlexible,
+            targetCount: 1,
+            isAllOrNothing: false,
+            approvalMode: .autoApprove,
+            weekOf: weekOf,
+            createdBy: CKRecord.Reference(recordID: parent.id, action: .none),
+            family: CKRecord.Reference(recordID: family.id, action: .none),
+            name: "Arya Only Chore",
+            id: CKRecord.ID(recordName: "quest-sib", zoneID: zoneID)
+        )
+
+        await #expect(throws: FamilyServiceError.unauthorized) {
+            try await completionService.markComplete(quest: quest, by: sibling)
+        }
+    }
 }

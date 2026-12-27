@@ -13,24 +13,10 @@ struct HeroDetailView: View {
     let familyRecordName: String?
     let spending: SpendingService
 
-    @Environment(QuestService.self) private var questService
-    @Environment(FamilyService.self) private var familyService
     @Environment(AppState.self) private var appState
-    @Environment(AppSyncCoordinator.self) private var appSyncCoordinator
 
     @Query private var cachedLedgers: [LedgerEntryCache]
 
-    enum ActiveDestination: Hashable, Identifiable {
-        case quests
-        case treasury
-        case savingsGoals
-
-        var id: Self {
-            self
-        }
-    }
-
-    @State private var activeDestination: ActiveDestination?
     @State private var showDepositSheet = false
     @State private var showWithdrawSheet = false
     @State private var showBucketSplitSheet = false
@@ -65,25 +51,6 @@ struct HeroDetailView: View {
         .background(Color(DesignSystemConstants.Colors.background).ignoresSafeArea())
         .navigationTitle(hero.displayName)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $activeDestination) { destination in
-            switch destination {
-            case .quests:
-                QuestLogView(initialHero: hero, familyRecordName: familyRecordName ?? appState.family?.id.recordName)
-                    .environment(questService)
-                    .environment(familyService)
-                    .environment(appState)
-                    .environment(appSyncCoordinator)
-            case .treasury:
-                HeroLedgerView(hero: hero, familyRecordName: familyRecordName ?? appState.family?.id.recordName, spending: spending)
-                    .environment(appState)
-            case .savingsGoals:
-                KidsSavingsGoalsView(
-                    familyRecordName: familyRecordName ?? appState.family?.id.recordName,
-                    focusedProfileRecordName: hero.recordName
-                )
-                .environment(appState)
-            }
-        }
         .sheet(isPresented: $showDepositSheet) {
             HeroTransactionView(
                 mode: .deposit,
@@ -178,9 +145,7 @@ struct HeroDetailView: View {
             SectionHeader("ACTIVITIES & SETTINGS")
 
             VStack(spacing: 10) {
-                Button {
-                    activeDestination = .quests
-                } label: {
+                NavigationLink(value: FamilyDashboardRoute.heroQuests(heroRecordName: hero.recordName)) {
                     hubNavigationRow(
                         title: "Quests & Chores",
                         subtitle: "View chore completions and history",
@@ -192,9 +157,7 @@ struct HeroDetailView: View {
                 .accessibilityIdentifier("heroDetail.questsNavCard")
                 .accessibilityLabel("Quests & Chores")
 
-                Button {
-                    activeDestination = .treasury
-                } label: {
+                NavigationLink(value: FamilyDashboardRoute.heroTreasury(heroRecordName: hero.recordName)) {
                     hubNavigationRow(
                         title: "Treasury & Ledger",
                         subtitle: "Transaction history, balances & exports",
@@ -206,9 +169,7 @@ struct HeroDetailView: View {
                 .accessibilityIdentifier("heroDetail.treasuryNavCard")
                 .accessibilityLabel("Treasury & Ledger")
 
-                Button {
-                    activeDestination = .savingsGoals
-                } label: {
+                NavigationLink(value: FamilyDashboardRoute.heroSavingsGoals(heroRecordName: hero.recordName)) {
                     hubNavigationRow(
                         title: "Savings Goals",
                         subtitle: "View and manage savings targets",

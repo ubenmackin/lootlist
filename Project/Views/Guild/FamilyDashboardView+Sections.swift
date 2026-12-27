@@ -38,3 +38,11 @@ struct ChildCardHeightPreferenceKey: PreferenceKey {
         value = max(value, nextValue())
     }
 }
+
+/// Pure value-type routes for parent dashboard navigation stacks (no @Model references).
+enum FamilyDashboardRoute: Hashable, Sendable {
+    case heroDetail(heroRecordName: String)
+    case heroQuests(heroRecordName: String)
+    case heroTreasury(heroRecordName: String)
+    case heroSavingsGoals(heroRecordName: String)
+}
