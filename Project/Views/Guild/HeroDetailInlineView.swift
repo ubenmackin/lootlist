@@ -191,16 +191,11 @@ struct HeroDetailInlineView: View {
 
     private var navigationCards: some View {
         VStack(spacing: DesignSystemConstants.Padding.small) {
-            NavigationLink {
-                HeroLedgerView(hero: hero, familyRecordName: familyRecordName, spending: spending)
-                    .environment(appState)
-            } label: {
+            NavigationLink(value: FamilyDashboardRoute.heroTreasury(heroRecordName: hero.recordName)) {
                 inlineRow(title: "Treasury & Ledger", subtitle: "Full history & exports", systemImage: "banknote.fill", color: Color(DesignSystemConstants.Colors.primaryGreen))
             }
             .buttonStyle(.plain)
-            NavigationLink {
-                QuestLogView(initialHero: hero, familyRecordName: familyRecordName)
-            } label: {
+            NavigationLink(value: FamilyDashboardRoute.heroQuests(heroRecordName: hero.recordName)) {
                 inlineRow(title: "Quests & Chores", subtitle: "Completions and history", systemImage: "checklist", color: Color(DesignSystemConstants.Colors.pendingAmber))
             }
             .buttonStyle(.plain)

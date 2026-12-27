@@ -23,6 +23,7 @@ struct QuestLogView: View {
     @Query private var currentProfileRows: [ProfileCache]
 
     @State private var viewModel: QuestLogViewModel?
+    @State private var calendarReferenceDate: Date = WeekMath.startOfDay(for: Date())
 
     /// Persisted date-range scope so the quest log reopens on the filter the
     /// user last selected. Stored in `UserDefaults` via `@AppStorage` so the
@@ -96,8 +97,6 @@ struct QuestLogView: View {
         content
             .navigationTitle(navigationTitleText)
             .navigationBarTitleDisplayMode(navigationTitleDisplayMode)
-            // WHY: view identity tracks family+profile so @Query predicates (init-captured) are recreated on scope switch.
-            .id("\(familyRecordName ?? "")-\(profileRecordName ?? "")")
     }
 
     private var navigationTitleText: String {
@@ -272,7 +271,7 @@ struct QuestLogView: View {
             // WHY: row-first payout day keeps week math cache-derived with session fallback.
             scope: $scope,
             payoutDay: currentProfileRow?.payoutDayEnum ?? appState.family?.payoutDay ?? .sunday,
-            calendarWeek: Date()
+            calendarWeek: calendarReferenceDate
         )
     }
 
@@ -282,7 +281,8 @@ struct QuestLogView: View {
             ChoreCalendarView(
                 quests: viewModel?.displayedQuests.map(\.quest) ?? cachedQuests,
                 templates: cachedTemplates,
-                payoutDay: currentProfileRow?.payoutDayEnum ?? appState.family?.payoutDay ?? .sunday
+                payoutDay: currentProfileRow?.payoutDayEnum ?? appState.family?.payoutDay ?? .sunday,
+                referenceDate: calendarReferenceDate
             )
             .padding(.horizontal)
             .padding(.bottom, 8)

@@ -117,6 +117,12 @@ struct QuestManagerView: View {
                 .navigationTitle("Manage")
                 .searchable(text: $searchText, prompt: "Search quests & templates")
                 .toolbar { regularToolbar }
+                .navigationDestination(for: String.self) { destination in
+                    if destination == "questLog" {
+                        QuestLogView(familyRecordName: familyRecordName, profileRecordName: appState.currentProfile?.id.recordName)
+                    }
+                }
+                .navigationDestination(for: ChoreDetailRoute.self) { QuestDetailRouteView(route: $0) }
         } content: {
             contentColumn
         } detail: {
@@ -246,13 +252,7 @@ struct QuestManagerView: View {
 
     /// WHY shared link: the quest-log destination repeats across layouts, so one helper keeps toolbar inference shallow.
     private var questLogLink: some View {
-        NavigationLink {
-            QuestLogView(familyRecordName: familyRecordName)
-                .environment(questService)
-                .environment(familyService)
-                .environment(appState)
-                .environment(appSyncCoordinator)
-        } label: {
+        NavigationLink(value: "questLog") {
             Label("Quest Log", systemImage: "scroll")
         }
     }
@@ -333,6 +333,12 @@ extension QuestManagerView {
             .modifier(questLifecycle)
             .toolbar { compactToolbar }
             .modifier(questSheets)
+            .navigationDestination(for: String.self) { destination in
+                if destination == "questLog" {
+                    QuestLogView(familyRecordName: familyRecordName, profileRecordName: appState.currentProfile?.id.recordName)
+                }
+            }
+            .navigationDestination(for: ChoreDetailRoute.self) { QuestDetailRouteView(route: $0) }
             .onAppear {
                 checkPendingQuickAction(appState.pendingQuickAction)
             }

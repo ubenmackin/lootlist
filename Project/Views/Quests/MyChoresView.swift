@@ -351,9 +351,7 @@ struct MyChoresView: View {
                     // FeatureFlags.rpgImmersive gating — MyChoresView is hero-centric
                     // and both links are intentional for the child role.
                     HStack(spacing: DesignSystemConstants.Padding.small) {
-                        NavigationLink {
-                            QuestLogView(familyRecordName: familyRecordName, profileRecordName: profileRecordName ?? currentProfileRow?.recordName)
-                        } label: {
+                        NavigationLink(value: "questLog") {
                             Label("Quest Log", systemImage: "scroll")
                         }
                         .accessibilityIdentifier("chores.questLogLink")
@@ -371,7 +369,9 @@ struct MyChoresView: View {
                 }
             }
             .navigationDestination(for: String.self) { destination in
-                if destination == "heroBoard" {
+                if destination == "questLog" {
+                    QuestLogView(familyRecordName: familyRecordName, profileRecordName: profileRecordName ?? currentProfileRow?.recordName)
+                } else if destination == "heroBoard" {
                     HeroBoardView(
                         questService: questService,
                         appState: appState,
@@ -380,6 +380,9 @@ struct MyChoresView: View {
                 } else if destination == "choreCalendar" {
                     ChoreCalendarView(quests: weekQuests, templates: cachedTemplates, payoutDay: payoutDay)
                 }
+            }
+            .navigationDestination(for: ChoreDetailRoute.self) { route in
+                QuestDetailRouteView(route: route)
             }
             .refreshable {
                 await lifecycleCoordinator?.performManualSync()

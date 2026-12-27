@@ -76,30 +76,7 @@ final class QuestCompletionService {
 
     @discardableResult
     func markComplete(quest: Quest, by profile: Profile, at completedDate: Date = Date(), note: String? = nil) async throws -> QuestCompletion {
-        // WHY single gate: self-acting plus scope share one helper so unauthorized versus scope-violation never drifts.
-        let acting: Profile
-        do {
-            acting = try ActiveFamilyScopeGuard.requireMutationContext(
-                appState: appState,
-                familyRef: quest.family,
-                zoneID: quest.id.zoneID,
-                cloudKit: cloudKit,
-                expectedSelf: profile
-            )
-        } catch let error as FamilyServiceError {
-            logger.warning("markComplete aborted: acting profile mismatch for quest \(quest.id.recordName, privacy: .private)")
-            throw error
-        }
-        guard quest.assignee.recordID.recordName == profile.id.recordName || acting.role.isParent else {
-            logger.warning("markComplete aborted: assignee mismatch for quest \(quest.id.recordName, privacy: .private)")
-            throw FamilyServiceError.unauthorized
-        }
-        guard profile.family.recordID == quest.family.recordID,
-              profile.id.zoneID == quest.id.zoneID
-        else {
-            logger.warning("markComplete aborted: family/zone mismatch for quest \(quest.id.recordName, privacy: .private)")
-            throw FamilyServiceError.unauthorized
-        }
+        let (acting, beneficiary) = try authorizeAndResolveBeneficiary(for: quest, suppliedProfile: profile)
         let questName = quest.id.recordName
         let inserted = inFlightCompletions.withLock { $0.insert(questName).inserted }
         guard inserted else {
@@ -108,7 +85,7 @@ final class QuestCompletionService {
         }
         defer { inFlightCompletions.withLock { _ = $0.remove(questName) } }
 
-        let completedLog = try await heroCompletionLock.withLock(key: profile.id.recordName) {
+        let completedLog = try await heroCompletionLock.withLock(key: beneficiary.id.recordName) {
             try await self.validateCanCompleteQuest(quest, questName: questName)
 
             let resolvedZoneID: CKRecordZone.ID = {
@@ -125,7 +102,7 @@ final class QuestCompletionService {
             let trimmedNote: String? = note.map { String($0.prefix(280)) }
             var log = QuestCompletion(
                 quest: CKRecord.Reference(recordID: CKRecord.ID(recordName: quest.id.recordName, zoneID: resolvedZoneID), action: .none),
-                completedBy: CKRecord.Reference(recordID: CKRecord.ID(recordName: profile.id.recordName, zoneID: resolvedZoneID), action: .none),
+                completedBy: CKRecord.Reference(recordID: CKRecord.ID(recordName: beneficiary.id.recordName, zoneID: resolvedZoneID), action: .none),
                 approvalMode: quest.approvalMode,
                 weekOf: quest.weekOf,
                 family: CKRecord.Reference(recordID: CKRecord.ID(recordName: quest.family.recordID.recordName, zoneID: resolvedZoneID), action: .none),
@@ -143,14 +120,109 @@ final class QuestCompletionService {
 
             switch quest.approvalMode {
             case .autoApprove:
-                log = try await self.completeAutoApprove(log: log, quest: quest, profile: profile, resolvedZoneID: resolvedZoneID)
+                log = try await self.completeAutoApprove(log: log, quest: quest, profile: beneficiary, resolvedZoneID: resolvedZoneID)
             case .parentVerify:
-                log = try await self.completeParentVerify(log: log, quest: quest, isFinalSubPart: isFinalSubPart, resolvedZoneID: resolvedZoneID)
+                if acting.role.isParent {
+                    // WHY parent-on-behalf: a parent marking a child's quest complete verifies and settles credit immediately.
+                    log = try await self.completeParentOnBehalf(
+                        log: log,
+                        quest: quest,
+                        beneficiary: beneficiary,
+                        actingParent: acting,
+                        completedDate: completedDate,
+                        resolvedZoneID: resolvedZoneID
+                    )
+                } else {
+                    log = try await self.completeParentVerify(log: log, quest: quest, isFinalSubPart: isFinalSubPart, resolvedZoneID: resolvedZoneID)
+                }
             }
             return log
         }
+        if acting.role.isParent, acting.id != beneficiary.id {
+            dispatchPostParentCompletionSideEffects(for: beneficiary, quest: quest, completion: completedLog)
+        }
         Task { [weak self] in await self?.syncCoordinator.sendPendingChanges() }
         return completedLog
+    }
+
+    private func authorizeAndResolveBeneficiary(for quest: Quest, suppliedProfile: Profile) throws -> (acting: Profile, beneficiary: Profile) {
+        guard let sessionProfile = appState.currentProfile else {
+            logger.warning("markComplete aborted: no active session profile for quest \(quest.id.recordName, privacy: .private)")
+            throw FamilyServiceError.unauthorized
+        }
+        let assigneeRecordName = quest.assignee.recordID.recordName
+        if !sessionProfile.role.isParent {
+            // WHY auth-first: non-parent must self-act on their own assigned quest before scope checks run.
+            guard sessionProfile.id == suppliedProfile.id,
+                  suppliedProfile.id.recordName == assigneeRecordName
+            else {
+                logger.warning("markComplete aborted: hero mismatch for quest \(quest.id.recordName, privacy: .private)")
+                throw FamilyServiceError.unauthorized
+            }
+        } else if suppliedProfile.id != sessionProfile.id,
+                  suppliedProfile.id.recordName != assigneeRecordName
+        {
+            logger.warning("markComplete aborted: parent supplied non-assignee profile for quest \(quest.id.recordName, privacy: .private)")
+            throw FamilyServiceError.unauthorized
+        }
+
+        let acting = try ActiveFamilyScopeGuard.requireMutationContext(
+            appState: appState,
+            familyRef: quest.family,
+            zoneID: quest.id.zoneID,
+            cloudKit: cloudKit
+        )
+        guard suppliedProfile.family.recordID == quest.family.recordID,
+              suppliedProfile.id.zoneID == quest.id.zoneID
+        else {
+            logger.warning("markComplete aborted: family/zone mismatch for quest \(quest.id.recordName, privacy: .private)")
+            throw FamilyServiceError.unauthorized
+        }
+
+        let targetZoneID = appState.familyZoneID ?? quest.id.zoneID
+        let familyName = quest.family.recordID.recordName
+        let beneficiary: Profile
+        if suppliedProfile.id.recordName == assigneeRecordName {
+            beneficiary = cacheService.fetchProfile(recordName: assigneeRecordName, family: familyName)?
+                .toProfile(zoneID: targetZoneID) ?? suppliedProfile
+        } else if let cachedAssignee = cacheService.fetchProfile(recordName: assigneeRecordName, family: familyName) {
+            beneficiary = cachedAssignee.toProfile(zoneID: targetZoneID)
+        } else {
+            logger.warning("markComplete aborted: assignee profile \(assigneeRecordName, privacy: .private) missing from cache")
+            throw QuestServiceError.missingRecord(assigneeRecordName)
+        }
+        return (acting, beneficiary)
+    }
+
+    private func dispatchPostParentCompletionSideEffects(for hero: Profile, quest: Quest, completion: QuestCompletion) {
+        if let achievementService, let family = appState.family {
+            let achService = achievementService
+            Task { [achService, hero, family, logger] in
+                do {
+                    _ = try await achService.evaluateAll(for: hero, family: family)
+                } catch {
+                    logger.warning("Failed to evaluate achievements after parent quest completion: \(error, privacy: .private)")
+                }
+            }
+        }
+        if let notificationService {
+            let familyName = quest.family.recordID.recordName
+            let rewardID = RewardEvent.recordID(completionRecordName: completion.id.recordName, zoneID: completion.id.zoneID)
+            let goldPennies = cacheService.fetchRewardEvent(recordName: rewardID.recordName, family: familyName)?.goldAmount ?? quest.goldReward
+            let goldText = CurrencyFormatter.string(pennies: goldPennies)
+            Task { [logger, notificationService, hero, goldText] in
+                do {
+                    try await notificationService.send(
+                        .questCompleted,
+                        to: hero,
+                        title: "🏆 Quest Completed!",
+                        body: "Your quest was marked complete! You earned \(goldText)."
+                    )
+                } catch {
+                    logger.error("Failed to send parent-completed quest notification: \(error, privacy: .private)")
+                }
+            }
+        }
     }
 
     // MARK: - Completion Mode Helpers
@@ -160,6 +232,47 @@ final class QuestCompletionService {
     {
         var mutableLog = log
         mutableLog.verificationStatus = .autoApproved
+        return try await settleApprovedCompletion(
+            mutableLog: mutableLog,
+            quest: quest,
+            profile: profile,
+            resolvedZoneID: resolvedZoneID,
+            context: "QuestCompletionService.completeQuest.autoApproved"
+        )
+    }
+
+    private func completeParentOnBehalf(
+        log: QuestCompletion,
+        quest: Quest,
+        beneficiary: Profile,
+        actingParent: Profile,
+        completedDate: Date,
+        resolvedZoneID: CKRecordZone.ID
+    ) async throws -> QuestCompletion {
+        var mutableLog = log
+        mutableLog.verificationStatus = .verified
+        mutableLog.verifiedBy = CKRecord.Reference(
+            recordID: CKRecord.ID(recordName: actingParent.id.recordName, zoneID: resolvedZoneID),
+            action: .none
+        )
+        mutableLog.verifiedDate = completedDate
+        return try await settleApprovedCompletion(
+            mutableLog: mutableLog,
+            quest: quest,
+            profile: beneficiary,
+            resolvedZoneID: resolvedZoneID,
+            context: "QuestCompletionService.completeQuest.parentVerified"
+        )
+    }
+
+    private func settleApprovedCompletion(
+        mutableLog initialLog: QuestCompletion,
+        quest: Quest,
+        profile: Profile,
+        resolvedZoneID: CKRecordZone.ID,
+        context: String
+    ) async throws -> QuestCompletion {
+        var mutableLog = initialLog
         await cacheService.upsertQuestCompletion(mutableLog)
         let baselineXP = cacheService.fetchProfile(recordName: profile.id.recordName, family: quest.family.recordID.recordName)?
             .xpTotal ?? profile.xp
@@ -179,7 +292,7 @@ final class QuestCompletionService {
                 id: mutableLog.id,
                 appState: appState,
                 logger: logger,
-                context: "QuestCompletionService.completeQuest.autoApproved"
+                context: context
             )
         } catch {
             if CKSyncConflictResolver.isTransient(error) {

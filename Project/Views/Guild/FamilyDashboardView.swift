@@ -25,6 +25,8 @@ struct FamilyDashboardView: View {
     @State private var syncHost: DashboardSyncHost?
     @State private var sharePresentation: CloudSharePresentation?
     @State private var selectedChildRecordName: String?
+    @State private var compactPath = NavigationPath()
+    @State private var detailPath = NavigationPath()
     @State private var showPendingInspector = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .doubleColumn
 
@@ -197,7 +199,7 @@ struct FamilyDashboardView: View {
     var body: some View {
         Group {
             if horizontalSizeClass == .regular {
-                regularSplitView
+                regularSplitContent
             } else {
                 compactNavigationStack
             }
@@ -242,19 +244,18 @@ struct FamilyDashboardView: View {
 
     // MARK: - Regular Split View
 
-    private var regularSplitView: some View {
-        ViewThatFitsSplit {
-            regularSplitContent
-        } compactContent: {
-            compactNavigationStack
-        }
-    }
-
     private var regularSplitContent: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             regularSidebarColumn
         } detail: {
-            regularDetailColumn
+            NavigationStack(path: $detailPath) {
+                regularDetailColumn
+                    .navigationDestination(for: FamilyDashboardRoute.self) { dashboardRouteDestination($0) }
+                    .navigationDestination(for: ChoreDetailRoute.self) { QuestDetailRouteView(route: $0) }
+            }
+        }
+        .onChange(of: selectedChildRecordName) { _, _ in
+            detailPath = NavigationPath()
         }
         .inspector(isPresented: $showPendingInspector) {
             pendingInspectorContent
@@ -423,8 +424,38 @@ struct FamilyDashboardView: View {
     }
 
     private var compactNavigationStack: some View {
-        NavigationStack {
+        NavigationStack(path: $compactPath) {
             compactScrollContent
+                .navigationDestination(for: FamilyDashboardRoute.self) { dashboardRouteDestination($0) }
+                .navigationDestination(for: ChoreDetailRoute.self) { QuestDetailRouteView(route: $0) }
+        }
+    }
+
+    @ViewBuilder
+    private func dashboardRouteDestination(_ route: FamilyDashboardRoute) -> some View {
+        let resolvedFamily = familyRecordName ?? appState.family?.id.recordName
+        switch route {
+        case let .heroDetail(heroRecordName):
+            if let hero = cachedProfiles.first(where: { $0.recordName == heroRecordName }) {
+                HeroDetailView(hero: hero, familyRecordName: resolvedFamily, spending: spending)
+            }
+        case let .heroQuests(heroRecordName):
+            if let hero = cachedProfiles.first(where: { $0.recordName == heroRecordName }) {
+                QuestLogView(
+                    initialHero: hero,
+                    familyRecordName: resolvedFamily,
+                    profileRecordName: appState.currentProfile?.id.recordName
+                )
+            }
+        case let .heroTreasury(heroRecordName):
+            if let hero = cachedProfiles.first(where: { $0.recordName == heroRecordName }) {
+                HeroLedgerView(hero: hero, familyRecordName: resolvedFamily, spending: spending)
+            }
+        case let .heroSavingsGoals(heroRecordName):
+            KidsSavingsGoalsView(
+                familyRecordName: resolvedFamily,
+                focusedProfileRecordName: heroRecordName
+            )
         }
     }
 
@@ -503,7 +534,9 @@ struct FamilyDashboardView: View {
             cards: vm.childAccountCards,
             isGuildMaster: viewerIsGuildMaster,
             onInvite: { Task { await presentInviteShare(for: .hero) } },
-            onHeightChange: { maxChildCardHeight = $0 },
+            onHeightChange: { height in
+                if abs(height - (maxChildCardHeight ?? 0)) > 0.5 { maxChildCardHeight = height }
+            },
             cardContent: { card in childAccountCardContainer(card: card, vm: vm) }
         )
         HStack(alignment: .top, spacing: 16) {
@@ -532,7 +565,9 @@ struct FamilyDashboardView: View {
             cards: vm.childAccountCards,
             isGuildMaster: viewerIsGuildMaster,
             onInvite: { Task { await presentInviteShare(for: .hero) } },
-            onHeightChange: { maxChildCardHeight = $0 },
+            onHeightChange: { height in
+                if abs(height - (maxChildCardHeight ?? 0)) > 0.5 { maxChildCardHeight = height }
+            },
             cardContent: { card in childAccountCardContainer(card: card, vm: vm) }
         )
         pendingApprovalQueueSection()
@@ -643,17 +678,7 @@ private extension FamilyDashboardView {
     }
 
     private func compactChildCardLink(card: ChildAccountCard) -> some View {
-        NavigationLink {
-            HeroDetailView(
-                hero: card.profile,
-                familyRecordName: familyRecordName ?? appState.family?.id.recordName,
-                spending: spending
-            )
-            .environment(questService)
-            .environment(familyService)
-            .environment(appState)
-            .environment(appSyncCoordinator)
-        } label: {
+        NavigationLink(value: FamilyDashboardRoute.heroDetail(heroRecordName: card.profile.recordName)) {
             DashboardChildCardContent(card: card, minHeight: maxChildCardHeight, isRegular: false)
                 .overlay(
                     RoundedRectangle(cornerRadius: DesignSystemConstants.CornerRadius.small, style: .continuous)
