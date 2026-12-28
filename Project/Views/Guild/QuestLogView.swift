@@ -281,6 +281,7 @@ struct QuestLogView: View {
             ChoreCalendarView(
                 quests: viewModel?.displayedQuests.map(\.quest) ?? cachedQuests,
                 templates: cachedTemplates,
+                completions: cachedCompletions,
                 payoutDay: currentProfileRow?.payoutDayEnum ?? appState.family?.payoutDay ?? .sunday,
                 referenceDate: calendarReferenceDate
             )

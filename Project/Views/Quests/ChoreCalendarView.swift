@@ -17,8 +17,15 @@ struct ChoreDetailRoute: Hashable, Sendable {
 /// Week boundaries come exclusively from `WeekMath`; this view never computes
 /// week math itself and renders read-only rows that navigate to detail.
 struct ChoreCalendarView: View {
+    enum DayDotState: Equatable {
+        case none
+        case incomplete
+        case completed
+    }
+
     let quests: [QuestCache]
     let templates: [QuestTemplateCache]
+    let completions: [QuestCompletionCache]
     var payoutDay: PayoutDay = .sunday
     var referenceDate = WeekMath.startOfDay(for: Date())
 
@@ -27,12 +34,14 @@ struct ChoreCalendarView: View {
     init(
         quests: [QuestCache],
         templates: [QuestTemplateCache] = [],
+        completions: [QuestCompletionCache] = [],
         payoutDay: PayoutDay = .sunday,
         referenceDate: Date = Date(),
         selectedDate: Date? = nil
     ) {
         self.quests = quests
         self.templates = templates
+        self.completions = completions
         self.payoutDay = payoutDay
         // WHY UTC day floor: stabilizes view inputs across sub-second body re-evaluations.
         self.referenceDate = WeekMath.startOfDay(for: referenceDate)
@@ -41,6 +50,10 @@ struct ChoreCalendarView: View {
 
     private var templatesByID: [String: QuestTemplateCache] {
         SpecificDaysHelper.templatesByID(templates)
+    }
+
+    private var completionsByQuest: [String: [QuestCompletionCache]] {
+        Dictionary(grouping: completions, by: \.questRecordName)
     }
 
     private var weekStart: Date {
@@ -75,10 +88,6 @@ struct ChoreCalendarView: View {
         )
     }
 
-    private func hasDueChores(on day: Date) -> Bool {
-        quests.contains { isDue($0, on: day) }
-    }
-
     private func chores(for day: Date) -> [QuestCache] {
         quests.filter { isDue($0, on: day) }
             .sorted {
@@ -87,6 +96,78 @@ struct ChoreCalendarView: View {
                 }
                 return $0.questName < $1.questName
             }
+    }
+
+    func isCompleted(_ quest: QuestCache, on day: Date) -> Bool {
+        let logs = completionsByQuest[quest.recordName] ?? []
+        let approvedLogs = logs.filter(\.isApproved)
+        let target = SpecificDaysHelper.effectiveTarget(for: quest, templatesByID: templatesByID)
+        if GoldCalculation.isFullyCompleted(quest: quest, approvedCount: approvedLogs.count, effectiveTarget: target) {
+            return true
+        }
+        guard SpecificDaysHelper.isDayChecklist(quest: quest, templatesByID: templatesByID) else {
+            return false
+        }
+        if approvedLogs.contains(where: { $0.wasCompleted(on: day) }) {
+            return true
+        }
+        let ordered = SpecificDaysHelper.orderedDays(SpecificDaysHelper.specificDays(for: quest, templatesByID: templatesByID))
+        let dayCode = WeekMath.weekdayCode(for: day)
+        guard let index = ordered.firstIndex(of: dayCode) else { return false }
+        return index < approvedLogs.count
+    }
+
+    func dayDotState(for day: Date) -> DayDotState {
+        let due = chores(for: day)
+        guard !due.isEmpty else { return .none }
+        return due.allSatisfy { isCompleted($0, on: day) } ? .completed : .incomplete
+    }
+
+    func rowStyle(for quest: QuestCache, on day: Date) -> ChoreRowCard.RowStyle {
+        if isCompleted(quest, on: day) {
+            return .completed
+        }
+        let logs = completionsByQuest[quest.recordName] ?? []
+        if logs.contains(where: { $0.verificationStatusEnum == .pending }) {
+            return .pendingReview
+        }
+        return .upcoming
+    }
+
+    func rowSubtitle(for quest: QuestCache, on day: Date) -> String? {
+        let logs = completionsByQuest[quest.recordName] ?? []
+        let approvedCount = logs.filter(\.isApproved).count
+        let target = SpecificDaysHelper.effectiveTarget(for: quest, templatesByID: templatesByID)
+        switch rowStyle(for: quest, on: day) {
+        case .completed:
+            return target > 1 ? "Completed · \(min(approvedCount, target))/\(target)" : "Completed"
+        case .pendingReview:
+            return "Awaiting Review"
+        case .upcoming, .expired:
+            // WHY selected-day code: due copy stays relative to the viewed day, not the device today.
+            let code = WeekMath.weekdayCode(for: day)
+            let due = SpecificDaysHelper.dueText(for: quest, templatesByID: templatesByID, todayCode: code)
+            if target > 1, approvedCount > 0 {
+                return "\(due) · \(approvedCount)/\(target)"
+            }
+            return due
+        }
+    }
+
+    private func accessibilityStatus(for state: DayDotState) -> String {
+        switch state {
+        case .completed: "All chores completed"
+        case .incomplete: "Has incomplete chores"
+        case .none: "No due chores"
+        }
+    }
+
+    private func dotColor(for state: DayDotState) -> Color {
+        switch state {
+        case .completed: Color(DesignSystemConstants.Colors.primaryGreen)
+        case .incomplete: Color(DesignSystemConstants.Colors.accentBlue)
+        case .none: Color.clear
+        }
     }
 
     var body: some View {
@@ -99,42 +180,49 @@ struct ChoreCalendarView: View {
     private var weekStrip: some View {
         HStack(spacing: DesignSystemConstants.Padding.small) {
             ForEach(weekDays, id: \.self) { day in
+                let dotState = dayDotState(for: day)
                 Button {
                     selectedDate = day
                 } label: {
-                    dayCell(for: day)
+                    dayCell(for: day, dotState: dotState)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("calendar.dayCell")
                 .accessibilityLabel("\(WeekMath.shortName(for: WeekMath.weekdayCode(for: day))), \(Self.utcMonthDayText(for: day))")
-                .accessibilityValue(hasDueChores(on: day) ? "Has due chores" : "No due chores")
+                .accessibilityValue(accessibilityStatus(for: dotState))
                 .accessibilityHint("Shows chores due this day.")
             }
         }
     }
 
-    private func dayCell(for day: Date) -> some View {
+    private func dayCell(for day: Date, dotState: DayDotState) -> some View {
         let isSelected = WeekMath.isSameDay(day, selectedDay)
-        let hasDue = hasDueChores(on: day)
         return VStack(spacing: 4) {
             Text(WeekMath.shortName(for: WeekMath.weekdayCode(for: day)))
                 .font(.caption.weight(.semibold))
             Text(Self.utcDayNumberText(for: day))
                 .font(.body.weight(isSelected ? .bold : .regular))
             Circle()
-                .fill(hasDue ? Color(DesignSystemConstants.Colors.primaryGreen) : Color.clear)
+                .fill(dotColor(for: dotState))
                 .frame(width: 6, height: 6)
                 .accessibilityHidden(true)
         }
-        .foregroundStyle(isSelected ? Color(DesignSystemConstants.Colors.cardSurface) : Color.primary)
+        .foregroundStyle(Color.primary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, DesignSystemConstants.Padding.small)
         .background(
             RoundedRectangle(cornerRadius: DesignSystemConstants.CornerRadius.small, style: .continuous)
                 .fill(
                     isSelected
-                        ? Color(DesignSystemConstants.Colors.accentBlue)
+                        ? Color(DesignSystemConstants.Colors.accentBlue).opacity(0.22)
                         : Color(DesignSystemConstants.Colors.cardSurface)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignSystemConstants.CornerRadius.small, style: .continuous)
+                .strokeBorder(
+                    isSelected ? Color(DesignSystemConstants.Colors.accentBlue) : Color.clear,
+                    lineWidth: 1.5
                 )
         )
     }
@@ -155,17 +243,13 @@ struct ChoreCalendarView: View {
                             familyRecordName: quest.familyRecordName
                         )
                     ) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ChoreRowCard(
-                                title: quest.questName,
-                                subtitle: subtitle(for: quest),
-                                amountText: CurrencyFormatter.string(quest.goldReward),
-                                style: .upcoming,
-                                accessibilityID: "calendar.listRow"
-                            )
-                            // WHY display-only: effort dots never scale payout, missing templates degrade to 1.
-                            EffortDotsView(effortLevel: templatesByID[quest.templateRecordName]?.effortLevel ?? 1)
-                        }
+                        ChoreRowCard(
+                            title: quest.questName,
+                            subtitle: rowSubtitle(for: quest, on: selectedDay),
+                            amountText: CurrencyFormatter.string(quest.goldReward),
+                            style: rowStyle(for: quest, on: selectedDay),
+                            accessibilityID: "calendar.listRow"
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -182,11 +266,5 @@ struct ChoreCalendarView: View {
         var style = Date.FormatStyle().month().day()
         style.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
         return day.formatted(style)
-    }
-
-    private func subtitle(for quest: QuestCache) -> String? {
-        // WHY selected-day code: due copy stays relative to the viewed day, not the device today.
-        let code = WeekMath.weekdayCode(for: selectedDay)
-        return SpecificDaysHelper.dueText(for: quest, templatesByID: templatesByID, todayCode: code)
     }
 }
