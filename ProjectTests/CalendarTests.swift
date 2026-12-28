@@ -402,6 +402,148 @@ final class CalendarTests: XCTestCase {
         }
     }
 
+    func testCalendarCompletionDotsAndRowStates() throws {
+        let weekStart = try XCTUnwrap(WeekMath.date(fromDayKey: "2026-12-21"))
+        let fixture = try makeCalendarCompletionFixture(weekStart: weekStart)
+        let templates = fixture.templates
+        let quests = fixture.quests
+        let singleQuest = fixture.singleQuest
+        let multiQuest = fixture.multiQuest
+        let monday = fixture.monday
+        let tuesday = fixture.tuesday
+        let wednesday = fixture.wednesday
+        let payoutDay: PayoutDay = .sunday
+
+        // Empty completions: empty day is .none, scheduled days are .incomplete, rows are .upcoming.
+        let initialView = ChoreCalendarView(quests: quests, templates: templates, completions: [], payoutDay: payoutDay, referenceDate: weekStart)
+        XCTAssertEqual(initialView.dayDotState(for: tuesday), .none)
+        XCTAssertEqual(initialView.dayDotState(for: monday), .incomplete)
+        XCTAssertEqual(initialView.dayDotState(for: wednesday), .incomplete)
+        XCTAssertEqual(initialView.rowStyle(for: singleQuest, on: monday), .upcoming)
+        XCTAssertEqual(initialView.rowSubtitle(for: singleQuest, on: monday), "Due Today")
+
+        // Pending single chore stays .incomplete on the day dot and shows .pendingReview on the row.
+        let pendingLog = makeCompletionLog(id: "log-pending", quest: "quest-single", date: monday, weekOf: weekStart, status: .pending, mode: .parentVerify)
+        let pendingView = ChoreCalendarView(quests: quests, templates: templates, completions: [pendingLog], payoutDay: payoutDay, referenceDate: weekStart)
+        XCTAssertEqual(pendingView.dayDotState(for: monday), .incomplete)
+        XCTAssertEqual(pendingView.rowStyle(for: singleQuest, on: monday), .pendingReview)
+        XCTAssertEqual(pendingView.rowSubtitle(for: singleQuest, on: monday), "Awaiting Review")
+
+        // Single verified + multi 1/2 approved: Monday all completed (.completed), Wednesday still .incomplete.
+        let singleVerified = makeCompletionLog(id: "log-single-ok", quest: "quest-single", date: monday, weekOf: weekStart, status: .verified, mode: .parentVerify)
+        let multiPart1 = makeCompletionLog(id: "log-multi-1", quest: "quest-multi", date: monday, weekOf: weekStart, status: .autoApproved, mode: .autoApprove)
+        let partialView = ChoreCalendarView(quests: quests, templates: templates, completions: [singleVerified, multiPart1], payoutDay: payoutDay, referenceDate: weekStart)
+        XCTAssertEqual(partialView.dayDotState(for: monday), .completed)
+        XCTAssertEqual(partialView.dayDotState(for: wednesday), .incomplete)
+        XCTAssertEqual(partialView.rowStyle(for: singleQuest, on: monday), .completed)
+        XCTAssertEqual(partialView.rowSubtitle(for: singleQuest, on: monday), "Completed")
+        XCTAssertEqual(partialView.rowStyle(for: multiQuest, on: monday), .completed)
+        XCTAssertEqual(partialView.rowSubtitle(for: multiQuest, on: monday), "Completed · 1/2")
+        XCTAssertEqual(partialView.rowStyle(for: multiQuest, on: wednesday), .upcoming)
+        XCTAssertEqual(partialView.rowSubtitle(for: multiQuest, on: wednesday), "Due Today · 1/2")
+
+        // Mixed day: single verified + multi 0/2 -> Monday dot stays .incomplete until both finish.
+        let mixedView = ChoreCalendarView(quests: quests, templates: templates, completions: [singleVerified], payoutDay: payoutDay, referenceDate: weekStart)
+        XCTAssertEqual(mixedView.dayDotState(for: monday), .incomplete)
+
+        // Multi 2/2 approved: both Monday and Wednesday turn .completed.
+        let multiPart2 = makeCompletionLog(id: "log-multi-2", quest: "quest-multi", date: wednesday, weekOf: weekStart, status: .autoApproved, mode: .autoApprove)
+        let completeView = ChoreCalendarView(
+            quests: quests,
+            templates: templates,
+            completions: [singleVerified, multiPart1, multiPart2],
+            payoutDay: payoutDay,
+            referenceDate: weekStart
+        )
+        XCTAssertEqual(completeView.dayDotState(for: monday), .completed)
+        XCTAssertEqual(completeView.dayDotState(for: wednesday), .completed)
+        XCTAssertEqual(completeView.rowStyle(for: multiQuest, on: wednesday), .completed)
+        XCTAssertEqual(completeView.rowSubtitle(for: multiQuest, on: wednesday), "Completed · 2/2")
+    }
+
+    func testCalendarCompletionSourceContracts() throws {
+        let calendarSource = try productionSource(relativePath: "Project/Views/Quests/ChoreCalendarView.swift")
+        XCTAssertFalse(calendarSource.contains("EffortDotsView"))
+        XCTAssertTrue(calendarSource.contains("DesignSystemConstants.Colors.accentBlue"))
+        XCTAssertTrue(calendarSource.contains("DesignSystemConstants.Colors.primaryGreen"))
+        XCTAssertTrue(calendarSource.contains(".opacity(0.22)"))
+        XCTAssertTrue(calendarSource.contains(".strokeBorder("))
+
+        let questLogSource = try productionSource(relativePath: "Project/Views/Guild/QuestLogView.swift")
+        XCTAssertTrue(questLogSource.contains("completions: cachedCompletions"))
+
+        let myChoresSource = try productionSource(relativePath: "Project/Views/Quests/MyChoresView.swift")
+        XCTAssertTrue(myChoresSource.contains("completions: profileLogs"))
+    }
+
+    private struct CalendarCompletionFixture {
+        let monday: Date
+        let tuesday: Date
+        let wednesday: Date
+        let singleQuest: QuestCache
+        let multiQuest: QuestCache
+        let quests: [QuestCache]
+        let templates: [QuestTemplateCache]
+    }
+
+    private func makeCalendarCompletionFixture(weekStart: Date) throws -> CalendarCompletionFixture {
+        let calendar = Calendar.iso8601UTC
+        let monday = weekStart
+        let tuesday = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: weekStart))
+        let wednesday = try XCTUnwrap(calendar.date(byAdding: .day, value: 2, to: weekStart))
+        let monCode = WeekMath.weekdayCode(for: monday)
+        let wedCode = WeekMath.weekdayCode(for: wednesday)
+
+        let singleTemplate = QuestTemplateCache(
+            recordName: "tmpl-single", familyRecordName: "fam-cal", name: "Single Chore", isActive: true,
+            goldReward: 500, xpReward: 20, rarity: QuestRarity.common.rawValue, specificDays: [monCode],
+            targetCount: 1, templateDescription: "Single day", scheduleType: QuestSchedule.specificDays.rawValue,
+            isAllOrNothing: false, approvalMode: ApprovalMode.parentVerify.rawValue, createdByRecordName: "parent-cal"
+        )
+        let singleQuest = QuestCache(
+            recordName: "quest-single", familyRecordName: "fam-cal", assigneeRecordName: "hero-cal",
+            templateRecordName: "tmpl-single", weekOf: weekStart, questName: "Single Chore", isActive: true,
+            goldReward: 500, xpReward: 20, rarity: QuestRarity.common.rawValue,
+            scheduleType: QuestSchedule.specificDays.rawValue, targetCount: 1, isAllOrNothing: false,
+            approvalMode: ApprovalMode.parentVerify.rawValue, descriptionText: nil, createdByRecordName: "parent-cal"
+        )
+        let multiTemplate = QuestTemplateCache(
+            recordName: "tmpl-multi", familyRecordName: "fam-cal", name: "Multi Chore", isActive: true,
+            goldReward: 1000, xpReward: 40, rarity: QuestRarity.common.rawValue, specificDays: [monCode, wedCode],
+            targetCount: 2, templateDescription: "Mon and Wed", scheduleType: QuestSchedule.specificDays.rawValue,
+            isAllOrNothing: false, approvalMode: ApprovalMode.autoApprove.rawValue, createdByRecordName: "parent-cal"
+        )
+        let multiQuest = QuestCache(
+            recordName: "quest-multi", familyRecordName: "fam-cal", assigneeRecordName: "hero-cal",
+            templateRecordName: "tmpl-multi", weekOf: weekStart, questName: "Multi Chore", isActive: true,
+            goldReward: 1000, xpReward: 40, rarity: QuestRarity.common.rawValue,
+            scheduleType: QuestSchedule.specificDays.rawValue, targetCount: 2, isAllOrNothing: false,
+            approvalMode: ApprovalMode.autoApprove.rawValue, descriptionText: nil, createdByRecordName: "parent-cal"
+        )
+        return CalendarCompletionFixture(
+            monday: monday, tuesday: tuesday, wednesday: wednesday,
+            singleQuest: singleQuest, multiQuest: multiQuest,
+            quests: [singleQuest, multiQuest], templates: [singleTemplate, multiTemplate]
+        )
+    }
+
+    private func makeCompletionLog(
+        id: String,
+        quest: String,
+        date: Date,
+        weekOf: Date,
+        status: VerificationStatus,
+        mode: ApprovalMode
+    ) -> QuestCompletionCache {
+        QuestCompletionCache(
+            recordName: id, questRecordName: quest, familyRecordName: "fam-cal",
+            completerRecordName: "hero-cal", completedDate: date, weekOf: weekOf,
+            verificationStatus: status.rawValue, approvalMode: mode.rawValue,
+            verifiedByRecordName: status == .verified ? "parent-cal" : nil,
+            verifiedDate: status == .verified ? date : nil
+        )
+    }
+
     /// WHY file location: tests resolve production sources from the workspace root via the test file path.
     private func productionSource(relativePath: String) throws -> String {
         let testFileURL = URL(fileURLWithPath: #filePath)

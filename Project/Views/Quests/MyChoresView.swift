@@ -378,7 +378,7 @@ struct MyChoresView: View {
                         familyRecordName: familyRecordName
                     )
                 } else if destination == "choreCalendar" {
-                    ChoreCalendarView(quests: weekQuests, templates: cachedTemplates, payoutDay: payoutDay)
+                    ChoreCalendarView(quests: weekQuests, templates: cachedTemplates, completions: profileLogs, payoutDay: payoutDay)
                 }
             }
             .navigationDestination(for: ChoreDetailRoute.self) { route in
