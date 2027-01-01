@@ -422,6 +422,83 @@ struct SpendingServiceTests {
     }
 
     @Test
+    func `parent deletes an erroneous withdrawal and cache drops every waterfall leg`() async throws {
+        let zoneID = makeZoneID()
+        let cloudKit = FailingCloudKitService(zoneID: zoneID)
+        let cache = try CacheService(inMemory: true)
+        let appState = AppState()
+        let service = SpendingService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+
+        let parent = ExhaustiveCacheFixtures.sharedParent(zoneID: zoneID, displayName: "Parent GM", iCloudRecordName: "parent1")
+        let hero = ExhaustiveCacheFixtures.sharedHero(zoneID: zoneID, displayName: "Child Hero", iCloudRecordName: "hero1")
+        let family = ExhaustiveCacheFixtures.sharedFamily(zoneID: zoneID, creatorUserRecordName: "parent1")
+        let familyRef = ExhaustiveCacheFixtures.sharedFamilyRef(zoneID: zoneID)
+        setupActiveScope(appState: appState, cloudKit: cloudKit, family: family, actingProfile: parent)
+
+        // Prior payout history: Spend 3.00 / Short 5.00 so a 4.00 withdrawal spans two waterfall legs.
+        seedAttributedEntry(cache, recordName: "seed-spend", amount: 300, source: "quest",
+                            bucketKind: BucketKind.spend.rawValue, profileID: hero.id,
+                            familyRef: familyRef, zoneID: zoneID)
+        seedAttributedEntry(cache, recordName: "seed-short", amount: 500, source: "quest",
+                            bucketKind: BucketKind.shortTermSave.rawValue, profileID: hero.id,
+                            familyRef: familyRef, zoneID: zoneID)
+
+        let entry = try await service.withdraw(
+            profile: hero, family: family, familyRecordName: family.id.recordName,
+            description: "Camp cash", amount: 400
+        )
+        let base = DeterministicRecordID.waterfallBase(entry.id.recordName)
+        let legsAfterMint = cache.fetchLedgerEntries(profileRecordName: hero.id.recordName, family: family.id.recordName)
+            .filter { DeterministicRecordID.waterfallBase($0.recordName) == base }
+        #expect(legsAfterMint.count == 2, "withdrawal mints Spend plus shortcover legs sharing one waterfall base")
+
+        try await service.delete(entry)
+
+        let legsAfterDelete = cache.fetchLedgerEntries(profileRecordName: hero.id.recordName, family: family.id.recordName)
+            .filter { DeterministicRecordID.waterfallBase($0.recordName) == base }
+        #expect(legsAfterDelete.isEmpty, "parent delete must remove every waterfall leg of the receipt")
+        #expect(cache.fetchLedgerEntries(profileRecordName: hero.id.recordName, family: family.id.recordName).count == 2,
+                "unrelated seed rows must survive the delete")
+    }
+
+    @Test
+    func `withdrawal delete restores pre-withdrawal bucket balances`() async throws {
+        let zoneID = makeZoneID()
+        let cloudKit = FailingCloudKitService(zoneID: zoneID)
+        let cache = try CacheService(inMemory: true)
+        let appState = AppState()
+        let service = SpendingService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+        let buckets = makeBucketService(cache: cache, appState: appState, cloudKit: cloudKit)
+
+        let parent = ExhaustiveCacheFixtures.sharedParent(zoneID: zoneID, displayName: "Parent GM", iCloudRecordName: "parent1")
+        let hero = ExhaustiveCacheFixtures.sharedHero(zoneID: zoneID, displayName: "Child Hero", iCloudRecordName: "hero1")
+        let family = ExhaustiveCacheFixtures.sharedFamily(zoneID: zoneID, creatorUserRecordName: "parent1")
+        let familyRef = ExhaustiveCacheFixtures.sharedFamilyRef(zoneID: zoneID)
+        setupActiveScope(appState: appState, cloudKit: cloudKit, family: family, actingProfile: parent)
+
+        seedAttributedEntry(cache, recordName: "seed-spend", amount: 300, source: "quest",
+                            bucketKind: BucketKind.spend.rawValue, profileID: hero.id,
+                            familyRef: familyRef, zoneID: zoneID)
+        seedAttributedEntry(cache, recordName: "seed-short", amount: 500, source: "quest",
+                            bucketKind: BucketKind.shortTermSave.rawValue, profileID: hero.id,
+                            familyRef: familyRef, zoneID: zoneID)
+
+        let entry = try await service.withdraw(
+            profile: hero, family: family, familyRecordName: family.id.recordName,
+            description: "Camp cash", amount: 400
+        )
+        let duringWithdrawal = buckets.bucketBalances(profileRecordName: hero.id.recordName, familyRecordName: family.id.recordName)
+        #expect(duringWithdrawal[.spend] == 0)
+        #expect(duringWithdrawal[.shortTermSave] == 400)
+
+        try await service.delete(entry)
+
+        let restored = buckets.bucketBalances(profileRecordName: hero.id.recordName, familyRecordName: family.id.recordName)
+        #expect(restored[.spend] == 300)
+        #expect(restored[.shortTermSave] == 500)
+    }
+
+    @Test
     func `logManual persists location to CloudKit and SwiftData cache`() async throws {
         let zoneID = makeZoneID()
         let cloudKit = MockCloudKitService()

@@ -5,6 +5,7 @@
 //  Created by Ben Mackin on 8/8/26.
 //
 
+import CloudKit
 import Foundation
 import Observation
 import os
@@ -178,6 +179,24 @@ final class HeroLedgerViewModel {
                 location: nil,
                 date: date
             )
+        }
+    }
+
+    func deleteWithdrawal(_ split: TransactionSplit, ledgers: [LedgerEntryCache], zoneID: CKRecordZone.ID) async -> Bool {
+        guard let row = ledgers.first(where: { $0.recordName == split.recordName }) else {
+            errorMessage = "That entry is no longer available."
+            return false
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            try await spending.delete(row.toLedgerEntry(zoneID: zoneID))
+            errorMessage = nil
+            return true
+        } catch {
+            logger.error("Withdrawal delete failed: \(error, privacy: .private)")
+            errorMessage = "Could not delete the withdrawal. Please try again."
+            return false
         }
     }
 }

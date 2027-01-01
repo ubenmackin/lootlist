@@ -280,4 +280,52 @@ struct HeroLedgerViewModelTests {
             #expect(fridayRows == sundayRows)
         }
     }
+
+    @Test
+    func `deleteWithdrawal removes the ledger row and reports success`() async throws {
+        let zoneID = CKRecordZone.ID(zoneName: "TestZone", ownerName: "TestOwner")
+        let setup = makeHero()
+        let hero = setup.hero
+        let appState = setup.appState
+        let cloudKit = MockCloudKitService(zoneID: zoneID)
+        let cache = try CacheService(inMemory: true)
+        let spending = SpendingService(cloudKit: cloudKit, cacheService: cache, appState: appState)
+        let viewModel = HeroLedgerViewModel(heroProfile: hero, spending: spending, appState: appState)
+
+        let family = try #require(appState.family)
+        let familyRef = CKRecord.Reference(recordID: family.id, action: .none)
+        let parent = Profile(
+            displayName: "Parent GM",
+            avatarClass: .mage,
+            avatarPresetID: "mage_01",
+            role: .guildMaster,
+            iCloudUserID: CKRecord.ID(recordName: "parent1", zoneID: zoneID),
+            family: familyRef,
+            id: CKRecord.ID(recordName: "parent1", zoneID: zoneID)
+        )
+        appState.currentProfile = parent
+        appState.familyZoneID = family.id.zoneID
+        appState.isZoneOwner = true
+        cloudKit.activeFamilyZoneID = family.id.zoneID
+        cloudKit.activeIsOwner = true
+
+        let row = LedgerEntryCache(
+            recordName: "withdrawal-test-row", profileRecordName: hero.recordName,
+            familyRecordName: hero.familyRecordName, amount: -1000,
+            entryDescription: "Camp cash", location: nil,
+            date: Date(), source: "withdrawal", bucketKind: BucketKind.spend.rawValue
+        )
+        await cache.upsertLedgerEntry(row.toLedgerEntry(zoneID: zoneID))
+        let split = TransactionSplit(
+            recordName: row.recordName, amount: row.amount, entryDescription: row.entryDescription,
+            date: row.date, source: row.source
+        )
+
+        let deleted = await viewModel.deleteWithdrawal(split, ledgers: [row], zoneID: zoneID)
+
+        #expect(deleted, "parent delete must report success")
+        #expect(viewModel.errorMessage == nil)
+        #expect(cache.fetchLedgerEntries(profileRecordName: hero.recordName, family: hero.familyRecordName).isEmpty,
+                "deleted withdrawal row must leave the cache")
+    }
 }
