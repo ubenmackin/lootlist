@@ -134,6 +134,26 @@ struct HeroLedgerView: View {
         wishlistRoute = route
     }
 
+    private func handleDelete(_ group: TransactionGroup) {
+        guard let vm = viewModel,
+              let split = group.representativeSplit ?? group.splits.first
+        else { return }
+        Task {
+            let deleted = await vm.deleteWithdrawal(
+                split,
+                ledgers: cachedLedgers,
+                zoneID: appState.resolvedFamilyZoneID()
+            )
+            if deleted {
+                HapticsService.success()
+                toastManager?.show(message: "Withdrawal deleted.", type: .success)
+            } else {
+                HapticsService.warning()
+                toastManager?.show(message: vm.errorMessage ?? "Could not delete the withdrawal.", type: .error)
+            }
+        }
+    }
+
     var body: some View {
         scrollBody
             .navigationTitle("Treasury")
@@ -146,7 +166,8 @@ struct HeroLedgerView: View {
                     selectedBucketFilter: viewModel?.selectedBucketFilter,
                     goalNames: goalNames,
                     archivedGoalIDs: archivedGoalIDs,
-                    onGoalTap: { handleGoalTap($0) }
+                    onGoalTap: { handleGoalTap($0) },
+                    onDelete: viewerRole?.isParent == true ? { handleDelete(group) } : nil
                 )
             }
             .navigationDestination(item: $wishlistRoute) { route in

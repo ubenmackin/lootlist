@@ -17,21 +17,26 @@ struct LedgerGroupDetailSheet: View {
     let archivedGoalIDs: Set<String>
     /// Host-owned tap handler; nil blocks navigation fail-closed.
     let onGoalTap: ((String) -> Void)?
+    /// Parent-only delete handler; nil hides the Delete affordance fail-closed.
+    let onDelete: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @State private var isConfirmingDelete: Bool = false
 
     init(
         group: TransactionGroup,
         selectedBucketFilter: BucketKind? = nil,
         goalNames: [String: String] = [:],
         archivedGoalIDs: Set<String> = [],
-        onGoalTap: ((String) -> Void)? = nil
+        onGoalTap: ((String) -> Void)? = nil,
+        onDelete: (() -> Void)? = nil
     ) {
         self.group = group
         self.selectedBucketFilter = selectedBucketFilter
         self.goalNames = goalNames
         self.archivedGoalIDs = archivedGoalIDs
         self.onGoalTap = onGoalTap
+        self.onDelete = onDelete
     }
 
     private var sortedSplits: [TransactionSplit] {
@@ -141,6 +146,9 @@ struct LedgerGroupDetailSheet: View {
                         detailsSection
                     }
                     balancesSection
+                    if showsDelete {
+                        deleteSection
+                    }
                 }
                 .padding(DesignSystemConstants.Padding.standard)
             }
@@ -156,6 +164,19 @@ struct LedgerGroupDetailSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .confirmationDialog(
+            "Delete this withdrawal?",
+            isPresented: $isConfirmingDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Withdrawal", role: .destructive) {
+                onDelete?()
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The money goes back to the buckets and the entry is removed from the ledger.")
+        }
         .accessibilityIdentifier("ledgerDetail.sheet-\(group.groupID)")
     }
 
@@ -404,6 +425,28 @@ struct LedgerGroupDetailSheet: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var showsDelete: Bool {
+        onDelete != nil && group.sourceEnum == .withdrawal
+    }
+
+    private var deleteSection: some View {
+        Button(role: .destructive) {
+            isConfirmingDelete = true
+        } label: {
+            Label("Delete", systemImage: "trash")
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, DesignSystemConstants.Padding.small)
+                .background(
+                    RoundedRectangle(cornerRadius: DesignSystemConstants.CornerRadius.small, style: .continuous)
+                        .fill(Color(DesignSystemConstants.Colors.dangerRed).opacity(0.12))
+                )
+        }
+        .tint(Color(DesignSystemConstants.Colors.dangerRed))
+        .accessibilityHint("Removes this withdrawal and restores the money to the buckets")
+        .accessibilityIdentifier("ledgerDetail.delete")
     }
 
     private var balancesSection: some View {
